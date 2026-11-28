@@ -23,7 +23,7 @@ The app opens a song folder that has a `player map.json`. Make one with:
     python3 player/make_map.py "song folder" --reader-pdf "... Full score copy.pdf" --score "... (lesson marks).pdf" \
         --xml "....musicxml" --stems "Tenor 1=...wav" "Tenor 2a=...wav" "Tenor 2b=...wav" "Baritone=...wav" "Bass=...wav" "I=...wav"
 
-Each voice stem is named by its MusicXML part, from one to eight of them; `I` is the instrumental stem, left out for a song
+A MusicXML that `map_parts.py` wrote (one staff's singers made separate parts) puts each part's notes on its source staff, from the file's record; otherwise each part is the next staff down. Each voice stem is named by its MusicXML part, from one to eight of them; `I` is the instrumental stem, left out for a song
 without one. The letters `S A A2 T B` still name Soprano, Alto (or Alto 1), Alto 2, Tenor and Bass. The map lists the voices top
 to bottom in `voices`, and the Hear list and the Other checkboxes use their names, soloists first. A part whose name starts with
 "Solo" is a soloist. A map made before `voices`, with stems `S A T B` and an optional `A2` named in `part_names`, plays as before.
@@ -76,7 +76,7 @@ octave): over 0.9 is right, far less is not. For such a song, make the map once,
 `--warp --warp-beat --guide GUIDE.txt` keeps the attack fit within 0.35 s of it (`--from BAR` limits the guide to where it's
 needed). The guide follows the bars as sung and writes a bar's later passes with a `'`, which `make_map.py` leaves out. It
 finds each stem's part by the stem's key or, where the key isn't a part's name (`T1`), by the map's voice name, and gives no
-times before the first sung note. So check the bars before the voices come in yourself: compare the accompaniment's attacks and pitches with the score's piano there and `--pin` them. On two of nine separated sets the fit had the intro a beat out. Some sets, not all, open with the parts' starting notes given one at a time, or click pulses, before the music (10–13 s on three of these nine): leave them before bar 1, timed at its tempo, rather than stretching bar 1 over them. The same holds for any bar where
+times before the first sung note. So check the bars before the voices come in yourself: compare the accompaniment's attacks and pitches with the score's piano there and `--pin` them. On two of nine separated sets the fit had the intro a beat out. On a tenth, whose intro repeats a two-bar piano figure, the fit put bar 1 at 3.78 s for 0.53 s, six and a half beats late, while its drift report showed nothing and `pitch_guide.py check` gave 0.21: measure where the accompaniment starts and pass `--offset`. A pin and a guide line that disagree by more than 0.35 s cost the fit alike, and the pin can lose: write the pinned beats into the guide at their pinned times (leaving them out narrows the offsets the fit searches, which spans the guide's). Some sets, not all, open with the parts' starting notes given one at a time, or click pulses, before the music (10–13 s on three of these nine): leave them before bar 1, timed at its tempo, rather than stretching bar 1 over them. The same holds for any bar where
 every voice rests or only holds a note from the bar before: the guide's times there are filler, and the warp squeezed or
 stretched such bars by up to 75% (song A's m36–41, 66–71 and 88–93; song B's m22, 37 and 54, after a
 held whole note). List bars whose beats run more than about 12% off their neighbours', check each against the accompaniment

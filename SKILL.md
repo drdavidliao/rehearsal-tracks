@@ -1113,6 +1113,28 @@ What an SATB with piano from Dorico 6.2.40 (nine tempo marks; 2026-11-16) added:
   ligatures were `(cid:39)` and `(cid:61)`.
 - **A syllable can be drawn twice, a hair apart** (the tenor's "er" read "eerr"): read the word list; fix it with `lyric_fix`.
 
+What an SATB with piano from Dorico 6.2.31 (an alto staff that divides in its last three bars, bass slash bars; 2026-11-27)
+added:
+
+- **Slash regions.** Dorico's slash notehead is Bravura `F4E3`, one per beat, for beats with no pitch (improvise, or strum
+  the chord). The reader counts them per staff and bar (`slashes`) and the emit writes `<measure-style><slash>` start and
+  stop around each run; the bars hold rests. Its count below the staff ("(4)", "(8)", "(12)", bars of the region so far)
+  is not written; check 10 lists it as unmatched words.
+- **Staff text in the lyric font and size, a row below the words** (three instructions under one
+  staff) is read as the words: the lower row wins. Read the build log's "2 lyric rows" lines; put the sung syllables back
+  with `lyric_fix` and add the text as a `words` direction in `r.dirs`. `completeness_check.py` then reports the text as
+  printed words no part sings: list each in `reviewed.tsv`.
+- **The ligature table is keyed by cid, and a cid means different letters in different exports**: `(cid:61)` is "fl" in
+  one 6.2.40 score and "fi" in this 6.2.31 one ("flnd"). The table can't hold both; fix the word with `lyric_fix` and read
+  the word list (check 9) for a wrong ligature as well as a leftover "(cid:".
+- **Triplet eighths whose beamed groups alternate stem direction** (one group beamed below, the next above, a piano RH
+  in a swung section) are timed only for the up-stem groups; the "3" under each down-stem group lies in the grand-staff
+  gap and goes to the LH, turning plain quarters into triplet quarters there. Check 11 shows the bars; time them by hand in
+  the build before `voices()`.
+- **Two voices on a sung staff with one line of words**: `melisma_lines` reads voice 2's notes at voice 1's onsets as
+  notes held under voice 1's syllables and gives every syllable an extender. Take them off with `lyric_fix(extend=False)`
+  after `melisma_lines`; a slur there can also start on the other voice's note at the same onset (check 8).
+
 ## Step 3 — Exploding a condensed score into one part per voice
 
 For singing synthesis you need one monophonic part per voice, because a synth
@@ -3630,6 +3652,11 @@ anywhere, so the plan always covers every letter.
 
 ### 11.3 Not done yet
 
+- A part that divides on its staff (Alto 1 and Alto 2 on one alto staff, for a few bars) is planned as one part: the plan
+  doesn't teach the two lines apart.
+- A say step's caption with no room beside its badge, that would run on past the next dynamic onto the next bar's badges
+  (or sit above, on the words of the staff above), is just "say"; the checklist has the words. Before, it ran into the next
+  letter's badges and captions on three staves at once (an SATB with piano, say steps for m70 against J's badges in m71).
 - Unisons shorter than most of a letter are shaded on the score but not yet taught
   together in the plan (a letter whose first four bars are S+A+T in unison still
   teaches them one at a time).

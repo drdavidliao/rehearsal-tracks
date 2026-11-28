@@ -68,6 +68,33 @@ def read_xml(path):
     return bars, attacks
 
 
+def part_staves(xml, parts):
+    """each part's staff on the page, counted from the top: one part per staff in its order, except in a file
+    map_parts.py wrote, where a staff's singers (Alto 1 and Alto 2 from one Alto staff) share their source part's staff.
+    Taken by position, Alto 2's heads were looked for on the tenor staff, the tenor's on the bass staff and the bass's on
+    the piano: 251 heads of an SATB with an alto split not found, the rest wrong (2026-11-27)"""
+    rec = xml + '.derived.json'
+    if not os.path.exists(rec):
+        return {p: i for i, p in enumerate(parts)}
+    r = json.load(open(rec))
+    src = ET.parse(os.path.join(os.path.dirname(xml), r['source'])).getroot()
+    src_parts = [sp.findtext('part-name') for sp in src.iter('score-part')]
+    rules = r['rules']
+    back = {new: old for old, new in rules.get('rename', {}).items()}
+    of = {}
+    for staff, groups in rules.get('staves', {}).items():
+        for g in groups:
+            for singer in g: of[singer] = staff
+    for o in rules.get('overrides', []):
+        if o.get('singer') and o.get('as') in of: of.setdefault(o['singer'], of[o['as']])
+    out = {}
+    for p in parts:
+        sp_ = of.get(p, back.get(p, p))
+        if sp_ not in src_parts: sys.exit(f'{p}: no staff for it in {r["source"]} (map parts rules)')
+        out[p] = src_parts.index(sp_)
+    return out
+
+
 def rising(px, py, gap=1.0):
     """A bar's onset positions, or only its ends (beat 1 and the barline) when they don't rise left to right. A crowded
     piano bar can be misread with notes at the wrong onsets, and then no subset of its positions can be trusted (in one,
@@ -645,9 +672,10 @@ def main():
                          end_t=round(offset + warp(p0 + piece(bi_, xbars[bi_]['quarters'])), 4)))
     # each voice's notes, for marking one to mute or transpose: where its heads are, and when its stem sings it
     vnotes, swing = read_voice_notes(at(a.xml), VOICES)
+    staff_k = part_staves(at(a.xml), xml_parts)
     notes = []
     for name in VOICES:
-        k = xml_parts.index(name)     # its staff: one per part, top to bottom, as on the page
+        k = staff_k[name]             # its staff on the page, top to bottom
         if name not in vnotes: continue
         env = fine_envelope(at(stems[STEM_OF[name]]))
         for n in vnotes[name]:

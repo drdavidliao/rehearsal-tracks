@@ -19,6 +19,8 @@ import verify      # staves_of() only
 BLACK, HALF, WHOLE, XHEAD = 0xF4BE, 0xF4BD, 0xF4BC, 0xE0A9
 HEADS = {BLACK: 'black', HALF: 'half', WHOLE: 'whole', XHEAD: 'x',
          0xE0A4: 'black', 0xE0A3: 'half', 0xE0A2: 'whole'}
+# Dorico's slash notehead: a slash region (beats with no pitch: improvise, or strum the chord), one per beat
+SLASH = 0xF4E3
 RESTS = {0xE4E3: F(4), 0xE4E4: F(2), 0xE4E5: F(1), 0xE4E6: F(1, 2), 0xE4E7: F(1, 4)}
 ACC = {0xE260: -1, 0xE261: 0, 0xE262: 1}
 FLAGS = {0xE240: (1, 'up'), 0xE241: (1, 'down'), 0xE242: (2, 'up'), 0xE243: (2, 'down')}
@@ -334,6 +336,7 @@ class Reader:
                     for k, s in enumerate(sy):
                         gl = [g for g in pm.glyphs if g.staff is s and xa < g.cx < xb]
                         bar['staves'].append(self.read_staff_bar(pm, s, gl, bar, k))
+                        bar['staves'][-1]['slashes'] = len({round(g.x0, 1) for g in gl if g.code == SLASH})
                 # the region after the last barline (courtesy key/clef) is ignored
         return self
 
@@ -1477,6 +1480,14 @@ class Reader:
                     if num > 1 and c and c != cur_clefs.get(k):
                         attrs += '<attributes>' + clef_xml(c, si_ if multi else None) + '</attributes>'
                         cur_clefs[k] = c
+                # a slash region (SLASH heads, no pitches: the bar reads as rests) starts and stops as MusicXML's
+                # measure-style slash, so a reader draws slashes where the page does
+                for si_, k in enumerate(ks, 1):
+                    now = bool(bar['staves'][k].get('slashes'))
+                    was = num > 1 and bool(self.bars[num - 2]['staves'][k].get('slashes'))
+                    if now != was:
+                        attrs += (f'<attributes><measure-style{f' number="{si_}"' if multi else ''}>'
+                                  f'<slash type="{'start' if now else 'stop'}" use-stems="no"/></measure-style></attributes>')
                 w(attrs)
                 if bar.get('barline_left'):
                     pass

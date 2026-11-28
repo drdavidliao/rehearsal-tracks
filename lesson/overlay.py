@@ -76,6 +76,12 @@ class Stamper:
         self.row_end = {}    # (bar, staff) -> right end of the badges and caption laid out there
         self.row_start = {}  # (bar, staff) -> their left end
         pending = []         # why tags, laid out once all the badges are
+        # every part badge's place, before any is laid out: a caption that runs on must not land on the next one
+        others = []
+        for (bar2, k2, lift2, dx2, on2) in self.queue:
+            if lift2 < 6:
+                b2, _, _, x2 = self.geom(bar2, k2, on2)
+                others.append((b2['page'], b2['sys'], k2, x2 + dx2))
         for (bar, k, lift, dx, on), bs in sorted(self.queue.items(), key=lambda kv: kv[0][2]):
             b, pm, s, x = self.geom(bar, k, on)
             x += dx
@@ -120,8 +126,10 @@ class Stamper:
                 over = [g for g in dyn if x - 1 <= g.x1 and g.x0 <= x + span + 1]
                 if over:
                     up = min(g.y for g in over) - 7 - r
-                    words = [c['bottom'] for c in pm.text if s['top'] - 14 * sp < c['bottom'] < up + r
-                             and x - 10 < c['x0'] < x + span + 10] if k > 0 else []
+                    # words above the lifted circle, or reaching into it: the tenor's "Aa" ended 0.5 pt below the bass's
+                    # A5 there and was not counted, so A5 sat on it (an SATB with piano, m2, 2026-11-28)
+                    words = [c['bottom'] for c in pm.text if s['top'] - 14 * sp < c['bottom'] and c['top'] < up + r
+                             and c['bottom'] < s['top'] and x - 10 < c['x0'] < x + span + 10] if k > 0 else []
                     fl = self.floor(pm, b['sys'], x - 4, x + span + 4) if k == 0 else None
                     if words or (fl is not None and up - r < fl + 1):
                         # no room above it (the words of the staff above): just left of the dynamic, caption left
@@ -133,6 +141,7 @@ class Stamper:
             if on and not before:
                 # nor on a beam or stem over the note: above it where the words of the staff above leave room, else
                 # just after it
+                x_note = x + 3 - dx     # geom's place is 3 pt before the pickup's first note
                 ink = [(bm['x0'], bm['x1'], min(bm['yl0'], bm['yr0']), max(bm['yl1'], bm['yr1'])) for bm in pm.beams]
                 ink += [(t['x'] - 0.3, t['x'] + 0.3, t['top'], t['bot']) for t in pm.stems]
                 hit = lambda: [i for i in ink if s['top'] - 6 * sp < i[2] < s['top'] + sp and x - 1 <= i[1]
@@ -147,6 +156,29 @@ class Stamper:
                         cy = up
                     else:
                         x = max(i[1] for i in ins) + 1.5
+                # "just after" the beam must not cross the barline or sit on a dynamic: alto 2's H1 after its pickup
+                # triplet covered the next bar's mf and barline (an SATB with piano, m95, 2026-11-28). Then just before
+                # the pickup's first ink (its accidental), caption left, where that is clear; else past the barline and
+                # the dynamic
+                dyn_at = lambda x_: [g for g in pm.glyphs if g.staff is s and g.code in dex.DYN and g.x1 > x_ - 1
+                                     and g.x0 < x_ + span + 1 and abs(g.y - 4 - cy) < r + 6]
+                if x + span + 1 > b['xb'] or dyn_at(x):
+                    first = min([g.x0 for g in pm.glyphs if g.staff is s and x_note - 12 < g.x1 and g.x0 <= x_note + 1] + [x_note])
+                    xb_ = first - 1.5 - span
+                    blocked = ([g for g in pm.glyphs if g.staff is s and g.x1 > xb_ - 0.5 and g.x0 < xb_ + span + 0.5
+                                and abs(g.y - cy) < r + 8] +
+                               [i for i in ink if i[1] > xb_ - 0.5 and i[0] < xb_ + span + 0.5 and i[2] < cy + r and i[3] > cy - r] +
+                               [c for c in pm.text if c['x1'] > xb_ - 0.5 and c['x0'] < xb_ + span + 0.5
+                                and c['bottom'] - 0.2 * (c['bottom'] - c['top']) > cy - r and c['top'] < cy + r] +
+                               dyn_at(xb_))
+                    if not blocked and xb_ > s['x0'] + 2 and xb_ > b['xa']:
+                        x, before = xb_, True
+                    else:
+                        x = max(x, b['xb'] + 3)
+                        for _ in range(3):
+                            d_ = dyn_at(x)
+                            if not d_: break
+                            x = max(g.x1 for g in d_) + 2
             for g in ([] if before or on else dyn):
                 if x - 1 <= g.x1 and g.x0 <= x + span + 1:
                     x = g.x1 + 2
@@ -168,9 +200,16 @@ class Stamper:
             # 2026-11-16). Then it steps right past that word, or else left of it, but never further than about one
             # word: past a line of words it leaves its bar (the sweep's lesson the same day)
             if not before and k > 0 and lift < 6:
+                # a word's extender line is part of it: stepping right off the tenor's "Aa" put the bass's A5 on its
+                # line (2026-11-28)
+                above_bot = pm.systems[b['sys']][k - 1]['bot']
+                ext = [l for l in pm.hlines if above_bot + 0.5 < l['top'] < s['top'] - 0.5]
+
                 def touching(x_):
                     return [c for c in pm.text if c['bottom'] - 0.2 * (c['bottom'] - c['top']) > cy - r and c['top'] < cy + r
-                            and c['x1'] > x_ - 0.5 and c['x0'] < x_ + span + 0.5 and c['x0'] > s['x0']]
+                            and c['x1'] > x_ - 0.5 and c['x0'] < x_ + span + 0.5 and c['x0'] > s['x0']] + \
+                           [l for l in ext if cy - r < l['top'] < cy + r and l['x1'] > x_ - 0.5 and l['x0'] < x_ + span + 0.5
+                            and l['x0'] > s['x0']]
                 hit = touching(x)
                 if hit:
                     xr = x
@@ -237,6 +276,24 @@ class Stamper:
                     a0 = run_on()
                     if a0 > x + span + 1.5 and clear(a0, a0 + capw + 6):
                         side = ('right', a0 - (x + span + 1.5))
+            # a say step's caption with no room beside its badge that would run on into the next badge on its row
+            # (or sit above, on the words of the staff above) is just "say": the checklist has the words. Its
+            # caption ran past the next bar's dynamic and onto that bar's own badges and caption, three staves
+            # at once (an SATB with piano, a say step for m70 against J's badges in m71, 2026-11-27)
+            short = getattr(self, 'short', {}).get((bar, k, bs[0][0])) if n == 1 else None
+            if short and cap and (isinstance(side, tuple) or side == 'above'):
+                reach = x + span + 1.5 + (side[1] if isinstance(side, tuple) else 0) + capw + 6
+                if side == 'above' or any(p_ == b['page'] and sy_ == b['sys'] and k_ == k and x + span < x2 < reach
+                                          for p_, sy_, k_, x2 in others):
+                    cap = short
+                    capw = text_w(cap, 'Sans', 5.6)
+                    if clear(x + span + 1.5, x + span + capw + 8):
+                        side = 'right'
+                    elif clear(x - capw - 8, x - 1.5):
+                        side = 'left'
+                    else:
+                        a0 = run_on()
+                        side = ('right', a0 - (x + span + 1.5)) if clear(a0, a0 + capw + 6) else 'above'
             circles = []
             for m, (lab, c, col) in enumerate(bs):
                 circles.append((x + r + m * (2 * r + 1.5), lab, col))
@@ -670,6 +727,8 @@ def annotate(pdf, pages, plan, steps, dst, mode='drill', score=None, nstaves=6, 
             st.badge(it['bar'], 0, it['label'], cap, COL['all'], lift=9.6, dx=24)
             continue
         if it['kind'] == 'say':
+            st.short = getattr(st, 'short', {})
+            st.short[(it['bar'], PART_K[it['parts'][0]], it['label'])] = 'say'
             st.badge(it['bar'], PART_K[it['parts'][0]], it['label'], cap, COL[it['parts'][0]], on=it['on'])
             continue
         for p in it['parts']:
