@@ -3470,8 +3470,10 @@ renders only the distinct frames. The page never moves: no camera, no zoom.
 - **Over the lyric sheet** (`draw.py`): words fade or vanish block by block, key words pulse while named.
 - **As a story map** (`flow.py`): a flowchart instead of the sheet. Everything about the song is in a spec
   file in the song's `_build/` (labels, items, links); `flow.py` has no song content. Items have fixed
-  places from the first frame (laid out with everything shown), so nothing slides as the map fills in:
-  links draw along their curves, nodes grow out of the point their link lands on, leaves fade in. Leaves
+  places from the first frame (laid out with everything shown): links draw along their curves, nodes grow
+  out of the point their link lands on, leaves fade in. The one movement is a node the script shows away
+  from its place (two cards side by side before the card that goes between them) sliding home; no link is
+  drawn to it until it is home. A line can be sung on its own (`sing='leaf:ID'`) with its words faded. Leaves
   hold the lyric sheet's rows word for word with the sheet's bold key words, emoji, part tags and lights;
   the parts' colour legend stays on screen. A later chorus is lit on the first chorus's leaves through an
   alias, aligned **word by word**: one chorus sang "believe" on one syllable where another had "be-lieve".

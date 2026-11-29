@@ -444,11 +444,14 @@ def draw(fm, v, path=None):
         cx.stroke()
 
     # curves (behind the boxes)
+    off = getattr(v, 'offset', {})
     for cid, c in fm.curves.items():
         p = R(cid)
         if p <= 0:
             continue
         kind, fr, to = c[4], c[5], c[6]
+        if off.get(fr) or off.get(to):
+            continue                       # no link while a card is away from its place
         col = ROOT_FILL if kind == 'root' else fm.kc[kind]
         al = (0.7 if kind == 'root' else 1.0) * min(dim(fr), dim(to)) if spot else (0.7 if kind == 'root' else 1.0)
         curve(cx, c[:4], col, p, al)
@@ -469,7 +472,7 @@ def draw(fm, v, path=None):
     epulse = getattr(v, 'epulse', {})
     for iid, it in fm.items.items():
         if it['type'] == 'node':
-            draw_node(cx, fm, it, R(iid), dim(iid), epulse.get(iid, 0))
+            draw_node(cx, fm, it, R(iid), dim(iid), epulse.get(iid, 0) * R(iid), off.get(iid, 0))
     for iid, it in fm.items.items():
         if it['type'] == 'leaf':
             draw_leaf(cx, fm, it, v, R(iid), dim(iid))
@@ -480,11 +483,14 @@ def draw(fm, v, path=None):
     return surf
 
 
-def draw_node(cx, fm, it, p, dm, glow):
+def draw_node(cx, fm, it, p, dm, glow, dx=0.0):
     if p <= 0.003:
         return
     b = fm.box[it['id']]
-    ox, oy = fm.origin.get(it['id'], ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
+    b = (b[0] + dx, b[1], b[2] + dx, b[3])
+    ox, oy = fm.origin.get(it['id'], ((b[0] + b[2]) / 2 - dx, (b[1] + b[3]) / 2))
+    if dx:
+        ox, oy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2      # away from its place: grows from its own centre
     s = 0.35 + 0.65 * p
     cx.save()
     cx.translate(ox, oy)
@@ -618,12 +624,16 @@ class FlowLesson(Lesson):
     """Lesson over a FlowMap. Script phrases (and segments) may carry:
         reveal: [item or curve ids], each starting STAGGER s after the one before, from the phrase's start
         glow:   [node ids] glowing while the phrase is said
-    Modes add ('none',) (no words, no emoji) and ('pictures',) (no words, emoji at their size)."""
+        place:  {node id: dx} the node is shown dx px from its place until settled
+        settle: [node ids] they slide home (SLIDE s) from the phrase's start; links to them wait until they are home
+    A sung excerpt or a mode may name leaves instead of a section: 'leaf:ID' or 'leaf:ID+ID'.
+    Modes add ('none',) (no words, no emoji), ('pictures',) (no words, emoji at their size) and ('fadedall',)
+    (every non-key word faded)."""
     STAGGER = 0.45
 
     def build(self):
         super().build()
-        self.rev = {}
+        self.rev, self.place, self.settle = {}, {}, {}
         for s in self.segs:
             plist = s.get('phrases', [])
             if s.get('reveal'):
@@ -631,7 +641,22 @@ class FlowLesson(Lesson):
             for p in plist:
                 if p.get('reveal'):
                     self._sched(p['reveal'], p['t0'] + p.get('reveal_at', 0.0))
+                # an item first shown away from its place (dx px), sliding home when settled
+                self.place.update(p.get('place', {}))
+                for i in p.get('settle', []):
+                    self.settle.setdefault(i, p['t0'])
         return self
+
+    SLIDE = 0.9
+
+    def span(self, section):
+        """A section, or 'leaf:ID[+ID...]': the span of those leaves' syllables."""
+        return super().span(section)
+
+    def ids_of(self, sec):
+        if isinstance(sec, str) and sec.startswith('leaf:'):
+            return [t for i in sec[5:].split('+') for r in self.sh.items[i]['tok_rows'] for t in r]
+        return super().ids_of(sec)
 
     def _sched(self, ids, t0):
         for k, i in enumerate(ids):
@@ -647,6 +672,8 @@ class FlowLesson(Lesson):
     def mode_alpha(self, mode):
         if mode[0] == 'none':
             return {i: 0.0 for i in self.sh.tok}, {i: 0.0 for i in self.sh.tok}, {}
+        if mode[0] == 'fadedall':
+            return {i: FADED for i in self.sh.tok if i not in self.sh.key}, {}, {}
         if mode[0] == 'pictures':
             return ({i: 0.0 for i in self.sh.tok}, {i: 1.0 for i in self.sh.key if self.sh.tok[i].get('emoji')}, {})
         return super().mode_alpha(mode)
@@ -655,6 +682,11 @@ class FlowLesson(Lesson):
         v = super().view(t)
         fm = self.sh
         v.reveal = {i: round(smooth((t - a) / d), 3) for i, (a, d) in self.rev.items() if t >= a}
+        v.offset = {}
+        for i, dx in self.place.items():
+            k = smooth((t - self.settle[i]) / self.SLIDE) if i in self.settle and t >= self.settle[i] else 0.0
+            if k < 1:
+                v.offset[i] = round(dx * (1 - k), 1)
         # a later chorus lights the chorus-1 leaves, with its own numerals
         raw = v.lit
         v.lit = tuple(d for i in raw for d in fm.alias.get(i, [i]))
@@ -678,7 +710,8 @@ class FlowLesson(Lesson):
                     g *= 1 - smooth((t - p['t1']) / 0.25)
                     for i in p['glow']:
                         v.epulse[i] = round(max(v.epulse.get(i, 0), g), 3)
-        v.extra_key = (tuple(sorted(v.reveal.items())), tuple(sorted(v.epulse.items())), v.numset)
+        v.extra_key = (tuple(sorted(v.reveal.items())), tuple(sorted(v.epulse.items())), v.numset,
+                       tuple(sorted(v.offset.items())))
         return v
 
     def pool(self):
