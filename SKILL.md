@@ -3460,6 +3460,32 @@ offset.
   difference brought them to +4 and −3 ms against the old +5 and +4.
 - **Stills:** look at a few at the hand-pinned moments, old against new.
 
+### 10.5 Narrated memorization lessons (`memorize/`)
+
+A lesson video is a script of segments (narration phrases voiced one by one, and sung excerpts of the
+song played with its lyric video's lights, `readlights.py`), laid end to end by `lesson.Lesson`, which
+also mixes (narration matched to the music by integrated LUFS), writes chapters and an `.srt`, and
+renders only the distinct frames. The page never moves: no camera, no zoom.
+
+- **Over the lyric sheet** (`draw.py`): words fade or vanish block by block, key words pulse while named.
+- **As a story map** (`flow.py`): a flowchart instead of the sheet. Everything about the song is in a spec
+  file in the song's `_build/` (labels, items, links); `flow.py` has no song content. Items have fixed
+  places from the first frame (laid out with everything shown), so nothing slides as the map fills in:
+  links draw along their curves, nodes grow out of the point their link lands on, leaves fade in. Leaves
+  hold the lyric sheet's rows word for word with the sheet's bold key words, emoji, part tags and lights;
+  the parts' colour legend stays on screen. A later chorus is lit on the first chorus's leaves through an
+  alias, aligned **word by word**: one chorus sang "believe" on one syllable where another had "be-lieve".
+- **Roman numerals over the words** need the chords analysed from the score (voices and accompaniment):
+  count a pitch sung by several parts at once once (unison voices otherwise drown the chords), take the bass
+  from the downbeat, and list every chord whose fit has a near rival of the other major/minor colour, then
+  judge those from the score (a suspension over a pedal fitted as a minor iii7). A verse in the relative minor
+  is analysed in that minor, or its numerals read wrong. A chroma check against the recording only catches
+  gross errors: chords with the same notes (Gm7, B♭6) tie, and sung melody notes pull every span.
+- **Checks** (beside the first lesson's: excerpt places by cross-correlation, a frame at each light change,
+  LUFS): every sung syllable has a place on the map; every taught row is in exactly one leaf; no box overlaps
+  another; **no connector passes through a box it doesn't join** (an arc to a far column cut the corner of a
+  taller leaf in between); every item is revealed before the first whole-song pass.
+
 ## Step 11 — Note-learning lesson plans
 
 A different job from tracks and revoicing. A section leader teaches notes and

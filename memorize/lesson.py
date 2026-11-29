@@ -334,6 +334,11 @@ class Lesson:
             ts.update((round(s['t0'], 4), round(s['t1'], 4)))
         return sorted(t for t in ts if t < self.total)
 
+    def pool(self):
+        """How worker processes draw a frame: (initializer, its args, draw function taking (path, view)). A lesson
+        drawn by another module (flow.py) overrides this."""
+        return _init, (self.sh.args,), _draw
+
     def render(self, out, workers=None, srt=True):
         times = self.frame_times()
         keys, runs = [], []
@@ -351,9 +356,10 @@ class Lesson:
                 files[k] = os.path.join(tmp, f'{len(files):06d}.png')
                 jobs.append((files[k], v))
         print(f'{len(times)} sample times, {len(runs)} frames, {len(files)} distinct, {self.total / 60:.1f} min', flush=True)
+        init, initargs, draw_fn = self.pool()
         with ProcessPoolExecutor(max_workers=workers or max(1, (os.cpu_count() or 2) - 1),
-                                 initializer=_init, initargs=(self.sh.args,)) as pool:
-            for n, _ in enumerate(pool.map(_draw, jobs, chunksize=16)):
+                                 initializer=init, initargs=initargs) as pool:
+            for n, _ in enumerate(pool.map(draw_fn, jobs, chunksize=16)):
                 if n % 500 == 0:
                     print(f'  drawn {n}/{len(jobs)}', flush=True)
         lines = ['ffconcat version 1.0']
@@ -396,7 +402,8 @@ def vkey(v):
     r = lambda d: tuple(sorted((k, round(x, 3)) for k, x in d.items()))
     return (tuple(v.lit), r(v.alpha), r(v.ealpha), r(v.escale), r(v.pulse), tuple(v.spot), round(v.spot_k, 3),
             r(getattr(v, 'shade_each', {})), v.header, v.bar,
-            next((c[0] for c in v.toc if c[1] <= v.now < c[2]), None), int(v.now * 2))   # playhead moves 0.5 s steps
+            next((c[0] for c in v.toc if c[1] <= v.now < c[2]), None), int(v.now * 2),   # playhead moves 0.5 s steps
+            getattr(v, 'extra_key', None))                                                # a subclass's own state
 
 
 _SH = None
