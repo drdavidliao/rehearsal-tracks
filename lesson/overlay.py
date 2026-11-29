@@ -142,6 +142,7 @@ class Stamper:
                 # nor on a beam or stem over the note: above it where the words of the staff above leave room, else
                 # just after it
                 x_note = x + 3 - dx     # geom's place is 3 pt before the pickup's first note
+                after = False
                 ink = [(bm['x0'], bm['x1'], min(bm['yl0'], bm['yr0']), max(bm['yl1'], bm['yr1'])) for bm in pm.beams]
                 ink += [(t['x'] - 0.3, t['x'] + 0.3, t['top'], t['bot']) for t in pm.stems]
                 hit = lambda: [i for i in ink if s['top'] - 6 * sp < i[2] < s['top'] + sp and x - 1 <= i[1]
@@ -156,14 +157,16 @@ class Stamper:
                         cy = up
                     else:
                         x = max(i[1] for i in ins) + 1.5
+                        after = True
                 # "just after" the beam must not cross the barline or sit on a dynamic: alto 2's H1 after its pickup
                 # triplet covered the next bar's mf and barline (an SATB with piano, m95, 2026-11-28). Then just before
                 # the pickup's first ink (its accidental), caption left, where that is clear; else past the barline and
                 # the dynamic
                 dyn_at = lambda x_: [g for g in pm.glyphs if g.staff is s and g.code in dex.DYN and g.x1 > x_ - 1
                                      and g.x0 < x_ + span + 1 and abs(g.y - 4 - cy) < r + 6]
-                if x + span + 1 > b['xb'] or dyn_at(x):
-                    first = min([g.x0 for g in pm.glyphs if g.staff is s and x_note - 12 < g.x1 and g.x0 <= x_note + 1] + [x_note])
+                if after and (x + span + 1 > b['xb'] or dyn_at(x)):
+                    first = min([g.x0 for g in pm.glyphs if g.staff is s and (g.code in dex.HEADS or g.code in dex.ACC)
+                                  and x_note - 12 < g.x1 and g.x0 <= x_note + 1] + [x_note])     # its head and accidental, not a rest before it
                     xb_ = first - 1.5 - span
                     blocked = ([g for g in pm.glyphs if g.staff is s and g.x1 > xb_ - 0.5 and g.x0 < xb_ + span + 0.5
                                 and abs(g.y - cy) < r + 8] +
@@ -205,23 +208,32 @@ class Stamper:
                 above_bot = pm.systems[b['sys']][k - 1]['bot']
                 ext = [l for l in pm.hlines if above_bot + 0.5 < l['top'] < s['top'] - 0.5]
 
-                def touching(x_):
+                def touching(x_, lines=True):
                     return [c for c in pm.text if c['bottom'] - 0.2 * (c['bottom'] - c['top']) > cy - r and c['top'] < cy + r
                             and c['x1'] > x_ - 0.5 and c['x0'] < x_ + span + 0.5 and c['x0'] > s['x0']] + \
-                           [l for l in ext if cy - r < l['top'] < cy + r and l['x1'] > x_ - 0.5 and l['x0'] < x_ + span + 0.5
-                            and l['x0'] > s['x0']]
-                hit = touching(x)
-                if hit:
+                           [l for l in (ext if lines else []) if cy - r < l['top'] < cy + r and l['x1'] > x_ - 0.5
+                            and l['x0'] < x_ + span + 0.5 and l['x0'] > s['x0']]
+
+                def step(lines):
+                    # right past what it touches, or else left of it: about a word at most, and never out of its bar
+                    # (stepping left off a line took L2-L4 over the barline before their bar, 2026-11-28)
+                    hit = touching(x, lines)
+                    if not hit: return x
                     xr = x
                     for _ in range(3):
-                        t_ = touching(xr)
+                        t_ = touching(xr, lines)
                         if not t_: break
                         xr = max(c['x1'] for c in t_) + 1.5
                     xl = min(c['x0'] for c in hit) - span - 1.5
-                    if not touching(xr) and xr - x <= 22:
-                        x = xr
-                    elif not touching(xl) and x - xl <= 22 and xl > s['x0'] + 2:
-                        x = xl
+                    if not touching(xr, lines) and xr - x <= 22 and xr + span < b['xb'] - 1:
+                        return xr
+                    if not touching(xl, lines) and x - xl <= 22 and xl > s['x0'] + 2 and xl > b['xa'] + 1:
+                        return xl
+                    return None
+                # clear of words and their lines where it can be; else clear of the words at least
+                x_ = step(True)
+                if x_ is None: x_ = step(False)
+                if x_ is not None: x = x_
             caps = [c for _, c, _ in bs if c]
             if n == 1:
                 cap = caps[0] if caps else ''
@@ -234,48 +246,62 @@ class Stamper:
             # stand further left of the bar's barline than `boxes` allows for
             # the caption's own height against the words' ink: a font box's bottom fifth is descender space
             ink_text = [c for c in pm.text if c['bottom'] - 0.2 * (c['bottom'] - c['top']) > cy - 2.2 and c['top'] < cy + 2.2]
-            def clear(a0, a1):
-                # not across a system's bracket and opening barline, which run from its top staff to its last: below
-                # the top staff a caption stays inside the staff or wholly in the margin (page 6, 2026-11-16); over the
-                # top staff the margin is clear (the sweep: a soprano caption there had been sent past a boxed letter)
-                bracket = k > 0 and a0 <= s['x0'] + 1 and a1 >= s['x0'] - 12
-                return (a0 > 8 and not bracket and a1 < pw - 8 and all(g.x1 < a0 or g.x0 > a1 for g in dyn)
-                        and all(xa + 3 < a0 or xa - 18 > a1 for xa in boxes)
-                        and all(c['x1'] < a0 or c['x0'] > a1 for c in ink_text))
-            side = 'right'
-            if before and cap:
-                side = 'left'
-            counted = (bar, k) in getattr(self, 'count_y', {}) and lift < 6
+            # and off a word's extender line at its height, off any staff: with one count per shared rhythm, captions
+            # that had gone left of a count ran right onto the line of the staff above's words (2026-11-28)
+            lines_ink = [l for l in pm.hlines if cy - 3 < l['top'] < cy + 3 and l['x1'] - l['x0'] < 150
+                         and not any(t['top'] - 0.6 <= l['top'] <= t['bot'] + 0.6 for sy_ in pm.systems for t in sy_)]
+            def decide(ink_text):
+                def clear(a0, a1):
+                    # not across a system's bracket and opening barline, which run from its top staff to its last: below
+                    # the top staff a caption stays inside the staff or wholly in the margin (page 6, 2026-11-16); over the
+                    # top staff the margin is clear (the sweep: a soprano caption there had been sent past a boxed letter)
+                    bracket = k > 0 and a0 <= s['x0'] + 1 and a1 >= s['x0'] - 12
+                    return (a0 > 8 and not bracket and a1 < pw - 8 and all(g.x1 < a0 or g.x0 > a1 for g in dyn)
+                            and all(xa + 3 < a0 or xa - 18 > a1 for xa in boxes)
+                            and all(c['x1'] < a0 or c['x0'] > a1 for c in ink_text))
+                side = 'right'
+                if before and cap:
+                    side = 'left'
+                counted = (bar, k) in getattr(self, 'count_y', {}) and lift < 6
 
-            def run_on():
-                # the caption to the right, past whatever is in its way at its height
-                a0 = x + span + 1.5
-                for _ in range(8):
-                    a1 = a0 + capw + 6
-                    block = ([g.x1 for g in dyn if g.x0 <= a1 and g.x1 >= a0] +
-                             [xa + 3 for xa in boxes if xa - 18 <= a1 and xa + 3 >= a0] +
-                             [c['x1'] for c in ink_text if c['x0'] <= a1 and c['x1'] >= a0])
-                    if not block: break
-                    a0 = max(block) + 2
-                return a0
-            if before and cap and not clear(x - capw - 8, x - 1.5):
-                # left of a pickup's dynamic, a caption with no room on the left (the page edge at a system's start:
-                # three captions ran off page 6, 2026-11-16) runs on to the right past the dynamic instead
-                a0 = run_on()
-                side = ('right', a0 - (x + span + 1.5)) if clear(a0, a0 + capw + 6) else 'above'
-            elif before:
-                pass
-            elif cap and counted and clear(x - capw - 8, x - 1.5) and x - capw - 8 > self.r.pms[b['page']].systems[b['sys']][k]['x0']:
-                side = 'left'          # the count runs along the right: the caption goes back into the bar before
-            elif cap and not clear(x + span + 1.5, x + span + capw + 8):
-                side = 'left' if clear(x - capw - 8, x - 1.5) else 'above'
-                if side == 'above':
-                    # no room either side of the circles: 'above' lands on the words of the staff above, so
-                    # rather run the caption on to the right past the dynamic in its way, where that is clear
-                    # past the dynamic in its way, and past any words at the caption's height after it
+                def run_on():
+                    # the caption to the right, past whatever is in its way at its height
+                    a0 = x + span + 1.5
+                    for _ in range(8):
+                        a1 = a0 + capw + 6
+                        block = ([g.x1 for g in dyn if g.x0 <= a1 and g.x1 >= a0] +
+                                 [xa + 3 for xa in boxes if xa - 18 <= a1 and xa + 3 >= a0] +
+                                 [c['x1'] for c in ink_text if c['x0'] <= a1 and c['x1'] >= a0])
+                        if not block: break
+                        a0 = max(block) + 2
+                    return a0
+                if before and cap and not clear(x - capw - 8, x - 1.5):
+                    # left of a pickup's dynamic, a caption with no room on the left (the page edge at a system's start:
+                    # three captions ran off page 6, 2026-11-16) runs on to the right past the dynamic instead
                     a0 = run_on()
-                    if a0 > x + span + 1.5 and clear(a0, a0 + capw + 6):
-                        side = ('right', a0 - (x + span + 1.5))
+                    side = ('right', a0 - (x + span + 1.5)) if clear(a0, a0 + capw + 6) else 'above'
+                elif before:
+                    pass
+                elif cap and counted and clear(x - capw - 8, x - 1.5) and x - capw - 8 > self.r.pms[b['page']].systems[b['sys']][k]['x0']:
+                    side = 'left'          # the count runs along the right: the caption goes back into the bar before
+                elif cap and not clear(x + span + 1.5, x + span + capw + 8):
+                    side = 'left' if clear(x - capw - 8, x - 1.5) else 'above'
+                    if side == 'above':
+                        # no room either side of the circles: 'above' lands on the words of the staff above, so
+                        # rather run the caption on to the right past the dynamic in its way, where that is clear
+                        # past the dynamic in its way, and past any words at the caption's height after it
+                        a0 = run_on()
+                        if a0 > x + span + 1.5 and clear(a0, a0 + capw + 6):
+                            side = ('right', a0 - (x + span + 1.5))
+                return side, clear, run_on
+            # a line is soft: a caption runs on past a long extender line only where it lands no more than about a
+            # word further on than it would ignoring lines (a caption had run to the far end of a "Doo" line,
+            # 2026-11-28)
+            side, clear, run_on = decide(ink_text + lines_ink)
+            side_w, clear_w, run_on_w = decide(ink_text)
+            sh_ = lambda sd: sd[1] if isinstance(sd, tuple) else 0
+            if (side == 'above' and side_w != 'above') or sh_(side) > sh_(side_w) + 25:
+                side, clear, run_on = side_w, clear_w, run_on_w
             # a say step's caption with no room beside its badge that would run on into the next badge on its row
             # (or sit above, on the words of the staff above) is just "say": the checklist has the words. Its
             # caption ran past the next bar's dynamic and onto that bar's own badges and caption, three staves
@@ -416,6 +442,58 @@ class Stamper:
         pm = self.r.pms[b['page']]
         s = pm.systems[b['sys']][0]
         self.marks.setdefault(b['page'], []).append(('flag', b['xa'] + 20, s['top'] - 26, text, pm.H))
+
+    def collisions(self):
+        """every badge circle, caption, why tag and count syllable that lands on printed words, a word's extender line,
+        a dynamic, or (a circle) a barline: [(page, kind, label, what)]. Printed on every run, so a remade score is
+        looked at where it needs it (2026-11-28)"""
+        out = []
+        for pg, ops in sorted(self.marks.items()):
+            pm = self.r.pms[pg]
+            hide = self.hide.get(pg, [])
+            staves = [s for sy in pm.systems for s in sy]
+            ext = [l for l in pm.hlines if l['x1'] - l['x0'] < 150
+                   and not any(s['top'] - 0.6 <= l['top'] <= s['bot'] + 0.6 for s in staves)]
+            dyns = [g for g in pm.glyphs if g.code in dex.DYN]
+            bl = [(o['xb'], pm.systems[o['sys']][0]['top'], pm.systems[o['sys']][len(analyze.PARTS) - 1]['bot'])
+                  for o in self.r.bars if o['page'] == pg]
+
+            def on(x0, x1, y0, y1, barline=False):
+                what = [''.join(c.get('text', '') for c in pm.text if c['x1'] > x0 and c['x0'] < x1 and c['top'] < y1
+                                and c['bottom'] - 0.2 * (c['bottom'] - c['top']) > y0)]
+                what = [f'words "{what[0]}"'] if what[0] else []
+                if any(l['x1'] > x0 and l['x0'] < x1 and y0 < l['top'] < y1 for l in ext): what.append('an extender line')
+                if any(g.x1 > x0 + 0.5 and g.x0 < x1 - 0.5 and g.y - 6 < y1 and g.y + 1 > y0 for g in dyns): what.append('a dynamic')
+                if barline and any(x0 + 1 < xb < x1 - 1 and t < y1 and b_ > y0 for xb, t, b_ in bl): what.append('a barline')
+                return ', '.join(what)
+            for op in ops:
+                if op[0] == 'group':
+                    _, circles, cy, r, cap, side, _, _ = op
+                    for cx, lab, _ in circles:
+                        w = on(cx - r + 0.8, cx + r - 0.8, cy - r + 0.8, cy + r - 0.8, barline=True)
+                        if w: out.append((pg + 1, 'badge', lab, w))
+                    if cap:
+                        tw = text_w(cap, 'Sans', 5.6) + 5
+                        x0, x1 = circles[0][0] - r, circles[-1][0] + r
+                        sh = side[1] if isinstance(side, tuple) else 0
+                        sd = side[0] if isinstance(side, tuple) else side
+                        bx, ys = ((x1 + 1.5 + sh, (cy - 2.5, cy + 2.5)) if sd == 'right' else
+                                  (x0 - 1.5 - tw, (cy - 2.5, cy + 2.5)) if sd == 'left' else
+                                  ((x0 + x1) / 2 - tw / 2, (cy - r - 7.5, cy - r - 2.5)))
+                        w = on(bx + 2, bx + tw - 2, *ys)
+                        if w: out.append((pg + 1, 'caption', circles[0][1], w))
+                elif op[0] == 'why':
+                    _, x, cy, text, _ = op
+                    w = on(x + 3, x + text_w(text, 'Sans-Oblique', 5.8) + 3.5, cy - 2.5, cy + 2.5)
+                    if w: out.append((pg + 1, 'why tag', text[:24], w))
+                elif op[0] == 'count':
+                    _, x, y, lab, strong, _ = op
+                    if any(x0 - 3 <= x <= x1 + 3 and y - 5.6 < y1 - 1.5 and y > y0 + 1.5 for x0, x1, y0, y1 in hide):
+                        continue
+                    hw = text_w(lab, 'Sans-Bold' if strong else 'Sans', 6.4 if strong else 5.6) / 2
+                    w = on(x - hw, x + hw, y - (5.6 if strong else 4.8), y - 0.3)
+                    if w and w != 'an extender line': out.append((pg + 1, 'count', lab, w))
+        return out
 
     def draw(self, src, dst, legend):
         rd = PdfReader(src)
@@ -618,8 +696,19 @@ class Stamper:
             y = min([s['top'] - 1.15 * s['sp']] + [hy - 1.6 * s['sp'] for hy in heads])
             self.count_y = getattr(self, 'count_y', {})
             self.count_y[(bar, k)] = y
+            # a syllable that would land on printed words (the words of the staff above, where the engraving leaves no
+            # row between them and this staff) is left out; an extender line may run behind one. 58 of 198 syllables
+            # sat on words in an SATB with 3.5 pt between a staff's words and the next staff (2026-11-28)
             for t, lab, strong in labs:
-                self.marks.setdefault(b['page'], []).append(('count', xat(t) + 2.2, y, lab, strong, pm.H))
+                xc = xat(t) + 2.2
+                w = text_w(lab, 'Sans-Bold' if strong else 'Sans', 6.4 if strong else 5.6)
+                h_ = 6.4 if strong else 5.6
+                if any(c['x1'] > xc - w / 2 and c['x0'] < xc + w / 2 and c['top'] < y
+                       and c['bottom'] - 0.2 * (c['bottom'] - c['top']) > y - h_ for c in pm.text):
+                    self.left_out = getattr(self, 'left_out', [])
+                    self.left_out.append((bar, p, lab))
+                    continue
+                self.marks.setdefault(b['page'], []).append(('count', xc, y, lab, strong, pm.H))
 
     def _count(self, c, x, y, lab, strong, H, page=None):
         c.saveState()
@@ -697,6 +786,7 @@ def annotate(pdf, pages, plan, steps, dst, mode='drill', score=None, nstaves=6, 
     # the count to speak over the same staves: 1 e & a where the passage has 16ths, else 1 &,
     # decided per part over each run of flagged bars so one passage reads one way
     if score is not None:
+        sub_of = {}
         for p in PART_K:
             bars = sorted(n for n, ps in flagged.items() if p in ps)
             runs_ = []
@@ -708,8 +798,23 @@ def annotate(pdf, pages, plan, steps, dst, mode='drill', score=None, nstaves=6, 
                 fine = any(e['midi'] is not None and (e['on'].denominator == 4 or (e['on'] + e['dur']).denominator == 4)
                            for n in run for e in score.bars[p].get(n, []))
                 for n in run:
-                    st.barlen, st.meter = lens[n], score.meter(n)
-                    st.counts(n, [p], 4 if fine else 2)
+                    sub_of[(n, p)] = 4 if fine else 2
+        # a rhythm shared by counted parts on adjacent staves is counted once, over the top one; the beat lines run
+        # through them all. Five rows of counts in a tight system sat on the words of the staves above (2026-11-28)
+        rhythm = lambda n, p: tuple((e['on'], e['dur'], e['midi'] is None) for e in score.bars[p].get(n, []))
+        for n in sorted({n for n, _ in sub_of}):
+            ps = sorted((p for p in PART_K if (n, p) in sub_of), key=PART_K.get)
+            groups = []
+            for p in ps:
+                g = groups[-1] if groups else None
+                if (g and PART_K[p] == PART_K[g[-1]] + 1 and rhythm(n, p) == rhythm(n, g[0])
+                        and sub_of[(n, p)] == sub_of[(n, g[0])]):
+                    g.append(p)
+                else:
+                    groups.append([p])
+            st.barlen, st.meter = lens[n], score.meter(n)
+            for g in groups:
+                st.counts(n, [g[0]], sub_of[(n, g[0])])
     st.whys = {}
     for sec in plan:
         for blk in sec['items']:
@@ -757,5 +862,15 @@ def annotate(pdf, pages, plan, steps, dst, mode='drill', score=None, nstaves=6, 
             st.split_line(it['split'], f"{sec['letter']} 2nd half" if not rest else f"{'+'.join(planmod.ABBR[p] for p in it['parts'])} 2nd half",
                           parts=it['parts'], pu=it.get('split_pu'))
     st.layout()
+    lo = getattr(st, 'left_out', [])
+    if lo:
+        by = {}
+        for n, p, lab in lo: by.setdefault((n, p), []).append(lab)
+        print('count syllables left out (on printed words):',
+              '; '.join(f"m{n} {p}: {' '.join(ls)}" for (n, p), ls in sorted(by.items(), key=lambda kv: (kv[0][0], PART_K[kv[0][1]]))))
+    col_ = st.collisions()
+    print('marks on printed words, lines, dynamics or barlines:', 'none' if not col_ else len(col_))
+    for pg, kind, lab, what in col_:
+        print(f'  page {pg}: {kind} {lab} on {what}')
     st.draw(pdf, dst, 'A1, A2 … = teaching order within each letter.   P = play (listen)   S = play and sing   '
             + ('Rh m24 = slow rhythm work on bar 24' if mode == 'drill' else '↓ = down tempo'))

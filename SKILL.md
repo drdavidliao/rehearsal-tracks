@@ -3622,7 +3622,9 @@ anywhere, so the plan always covers every letter.
     the left where the words above leave no room; after a note held over into
     the letter; otherwise the letter's bar; a badge on a note, a say step's
     too, goes over a beam or stem there, or just after it where the words above
-    leave no room), below the words of the staff
+    leave no room; where just after it would cross the barline or sit on a
+    dynamic, just before the note's head or accidental, caption left, or else past
+    the barline and the dynamic), below the words of the staff
     above, stepped right of a dynamic under it and clear of the boxed rehearsal
     letter, with the shorthand beside it. Several on one staff and bar share one
     caption; a caption keeps off a boxed letter on the top staff; with no room on the right it goes left; with no room on
@@ -3641,6 +3643,20 @@ anywhere, so the plan always covers every letter.
     its `e` or `a` shows only `2 &`. The count sits just above the staff, higher
     where notes climb over it; a badge's caption moves back into the bar before so
     the count can run on, and a count syllable under a badge's circle is left out.
+    **A rhythm shared by counted parts on adjacent staves is counted once**, over
+    the top one of them; the beat lines still run through them all. A count
+    syllable that would land on printed words (the staff above's, where the
+    engraving leaves no row: 3.5 pt between a staff's words and the next staff on
+    a Dorico 5.0 SATB with piano, where 58 of 198 syllables sat on words) is left
+    out, and the run prints which (`count syllables left out`); an extender line
+    may run behind one. Nothing was free below the staff either: stems and beams
+    came within 3.5 pt of the part's own words.
+  - **Every run prints a collision report**: each badge circle, caption, why tag
+    and count syllable on printed words, an extender line, a dynamic, or (a
+    circle) a barline (`Stamper.collisions`). Read it before looking at the pages.
+    Songs marked before the report still list a few collisions (a
+    count's `1` on a dynamic printed above the staff, the most common; a few badges
+    on extender lines or dynamics where no side was clear).
   - A small `Rh` circle marks a part's own rhythm spot; a pale yellow "why" tag sits
     on the highest staff a near-repeat's micro-work touches.
   - **Unison is shaded amber:** a solid box over the parts on the very same notes,
@@ -3668,7 +3684,12 @@ anywhere, so the plan always covers every letter.
   same rules moved badges off bar numbers and boxed letters and captions off brackets).
 - Between the words under one staff and the next staff there can be too little room for a badge (10 pt against 12.6):
   a lower staff's badge then steps right past the word it touches, or left of it, never further than about a word
-  (an SATB with piano, m73, G1 on "oh"). A part's own "2nd half" label, 12 pt over its line, goes just under the
+  (an SATB with piano, m73, G1 on "oh"). An extender line counts as part of its word there, as long as a place
+  clear of both is within reach in the badge's bar; otherwise the badge keeps clear of the words alone. A caption
+  keeps off extender lines the same way: it runs on past one only when that lands it within about a word of where it
+  would go ignoring lines (a caption had run to the far end of a "Doo" line). The badge lifted over a pickup's
+  dynamic now counts words that reach into it (the tenor's "Aa" ended 0.5 pt below the bass's badge, which sat on
+  it). A part's own "2nd half" label, 12 pt over its line, goes just under the
   words of the staff above when it would sit on them, stepping past a dynamic or bar number there (m58).
 - A marked PDF the user has loaded into forScore is not remade when the marks code improves: their hand markings there
   are drawn over the old placements, and a moved badge could end up half under one. Ask which songs are not loaded yet
