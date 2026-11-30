@@ -108,7 +108,7 @@ Predominant mixes duck it, and levels taken from them are far too soft.
 | l | loop on or off |
 | c | instruments (or click) on or off |
 | d | light or dark score |
-| right-click a note | mute or transpose it |
+| right-click a note | mute or transpose it (on a tie: that head, or the whole tie) |
 | ⌘F | hear without fixes |
 | ⌘2 | two pages side by side |
 | ⌘O | open a song folder (File > Recent Songs has the last 12) |
@@ -250,9 +250,26 @@ the player. Only this Mac can reach it. Another port: `defaults write local.rehe
 
 ## Correcting a note
 
-Right-click a note on a voice's staff to mute it or move it up or down by semitones. Tied notes count as one, and only
-that voice's stem changes. A ring on the note shows the fix. Once a note has a fix, the same menu nudges its start and end
-by 20 ms or removes it. ⌘F hears the song without fixes. Fixes are kept in `player fixes.json` in the song folder.
+Right-click a note on a voice's staff to mute it or move it up or down by semitones. Only that voice's stem changes. A
+ring on the note shows the fix. Once a note has a fix, the same menu nudges its start and end by 20 ms or removes it. ⌘F
+hears the song without fixes. Fixes are kept in `player fixes.json` in the song folder.
+
+On a tied note the menu has two parts: **This note** (the head you clicked, from its time to the next head's) and
+**Whole tied note**. Fixing the whole tie replaces any fixes on its heads; fixing one head of a tie fixed whole gives
+each head the whole fix first, then changes that one, so muting head 2 of a tie that's up a semitone leaves head 1 up.
+A ring shows on the heads each fix covers. Where two heads' fixes meet, a nudge of one's end or the other's start moves
+the join for both. Heads fixed alike that meet are rendered as one span, the same as fixing the whole tie (12 ms fades
+at each join would otherwise let the stem's own pitch back in). A head's fix is kept with the note's id and `~N`, its
+head counting from 1. The join is the head's time in the score, on the map's clock, not where the singer changes pitch:
+nudge it there.
+
+Each head's time is `t` in the map's `heads`, written for tied notes by `make_map.py` and `make_map_scan.py`. A map
+made before 2026-11-30 has none, and its ties stay one note; `tie_times.py FOLDER --write` adds them from the map's own
+bar times and the MusicXML, without refitting (`--swing R` for a map made with make_map_scan's `--swing`), keeping the
+old map in the folder's `_build/tie-heads`. It prints how far the computed first heads lie from the map's starts: a
+median under 0.05 s says the notes were matched right. A tie whose end the map cut before its next head stays one note.
+The fix logic is in `Sources/RehearsalPlayer/Fixes.swift`; `fixtest/main.swift` tests it on any song's map (its header
+says how).
 
 A note's times are in `player map.json`: `make_map.py` starts from the score, with swing, and moves each start to the
 attack it finds in the stem and each end to the next note or to where the sound dies away. A mute fades over up to 12 ms

@@ -231,7 +231,10 @@ def main():
                     x_ = pg_x / P(1, 0)[0]; y_ = geom.y_of_step(st, x_, s)
                 X, Y = P(x_, y_)
                 pg = next(b for b in bars if b['num'] == num)['page']
-                heads.append(dict(page=pg, x=round(X, 2), y=round(Y, 2)))
+                h = dict(page=pg, x=round(X, 2), y=round(Y, 2))
+                # a tied note's heads each get the time they're sung from, so the app can fix one of them
+                if len(n['heads']) > 1: h['t'] = round(n['start_t'] if (hb, hq) == n['start'] else note_secs(hb, hq), 4)
+                heads.append(h)
             if not heads: continue
             bi, q = n['start']
             nid = f'{stem}.{porder[bi]}.{float(q):g}'

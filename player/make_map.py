@@ -688,14 +688,18 @@ def main():
             for hb, hq in n['heads']:
                 if a.staff:
                     h = vs.head(name, hb, hq, n['midi'])
-                    if h is None: lost += 1
-                    else: heads.append(h)
-                    continue
-                b = r.bars[hb]
-                it = next((it for it in b['staves'][k]['items'] if it['kind'] == 'chord' and it.get('on') == hq), None)
-                if it is None: lost += 1; continue
-                h = it['heads'][0]
-                heads.append(dict(page=b['page'], x=round(h.cx, 2), y=round(h.y, 2)))
+                    if h is None: lost += 1; continue
+                    h = dict(h)
+                else:
+                    b = r.bars[hb]
+                    it = next((it for it in b['staves'][k]['items'] if it['kind'] == 'chord' and it.get('on') == hq), None)
+                    if it is None: lost += 1; continue
+                    h = it['heads'][0]
+                    h = dict(page=b['page'], x=round(h.cx, 2), y=round(h.y, 2))
+                # a tied note's heads each get the time they're sung from, so the app can fix one of them
+                if len(n['heads']) > 1:
+                    h['t'] = round(n['start_t'] if (hb, hq) == n['start'] else offset + secs(hb, swung(hq, swing)), 4)
+                heads.append(h)
             if not heads: continue
             bi, q = n['start']
             key = STEM_OF[name]

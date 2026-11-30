@@ -3,9 +3,21 @@ import Foundation
 
 struct Bar: Codable { let num, page, sys: Int; let xa, xb: Double; let letter: String?; let beat_x, beat_t: [Double]; let end_t: Double }
 struct Sys: Codable { let page, sys: Int; let top, bottom: Double }
-struct NoteHead: Codable { let page: Int; let x, y: Double }
+/// `t`: on a tied note's heads, when each is sung from (the first is the note's start)
+struct NoteHead: Codable { let page: Int; let x, y: Double; let t: Double? }
 struct Note: Codable { let id, part: String; let bar: Int; let beat: Double; let midi: Int; let word: String; let start, end: Double; let heads: [NoteHead] }
-/// a correction, kept in the song folder. Its times start as the note's and can be nudged.
+extension Note {
+    /// tied, with a time for each head, so each head can be fixed on its own
+    var splits: Bool { heads.count > 1 && heads.allSatisfy { $0.t != nil } }
+    /// head k's stretch of the note: from its time (the note's start for the first) to the next head's (the note's end for the last)
+    func span(_ k: Int) -> (start: Double, end: Double) {
+        (k == 0 ? start : heads[k].t!, k == heads.count - 1 ? end : heads[k + 1].t!)
+    }
+    /// the fix id of head k (from 0): the note's id and the head's number from 1. The note's own id is the whole tie.
+    func headID(_ k: Int) -> String { "\(id)~\(k + 1)" }
+}
+/// a correction, kept in the song folder. Its times start as the note's and can be nudged. Its id is a note's, or a note's
+/// with `~N` for the Nth head of a tie alone.
 struct NoteFix: Codable { let id, part: String; var start, end: Double; var mute: Bool; var semitones: Int }
 /// a voice stem as the map names it, top to bottom as in the score. `stems[key]` is its file and notes' `part` is its key.
 /// Parts of one section split in two (Tenor 2a and 2b) share a `section`; without one, the name decides (see Voice.section(of:)).

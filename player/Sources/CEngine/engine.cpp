@@ -1044,6 +1044,21 @@ void engine_set_fixes(int count, const int *stems, const double *starts, const d
         std::lock_guard<std::mutex> f(g_fix_mutex);
         g_fixes.clear();
         for (int i = 0; i < count; i++) g_fixes.push_back({stems[i], starts[i], ends[i], mutes[i] != 0, semitones[i]});
+        // fixes that meet with the same correction (the heads of a tie fixed one by one) are one span: apart, each would
+        // fade back to the stem's own sound for 12 ms at the join
+        std::sort(g_fixes.begin(), g_fixes.end(), [](const Fix &a, const Fix &b) { return a.stem != b.stem ? a.stem < b.stem : a.start < b.start; });
+        std::vector<Fix> merged;
+        for (const Fix &f : g_fixes) {
+            if (!merged.empty()) {
+                Fix &m = merged.back();
+                if (m.stem == f.stem && m.mute == f.mute && m.semitones == f.semitones && f.start <= m.end + 0.001) {
+                    m.end = std::max(m.end, f.end);
+                    continue;
+                }
+            }
+            merged.push_back(f);
+        }
+        g_fixes = merged;
     }
     request_job(g_want.load());
 }

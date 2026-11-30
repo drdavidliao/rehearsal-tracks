@@ -278,15 +278,11 @@ final class Player: ObservableObject {
         engine_set_fixes(Int32(known.count), &st, &s0, &s1, &mu, &se)
     }
 
-    func changeFix(_ n: Note, _ edit: (inout NoteFix) -> Void) {
-        var f = fixes.first(where: { $0.id == n.id }) ?? NoteFix(id: n.id, part: n.part, start: n.start, end: n.end, mute: false, semitones: 0)
-        edit(&f)
-        fixes.removeAll { $0.id == n.id }
-        if f.mute || f.semitones != 0 { fixes.append(f) }
-        saveFixes()
-    }
-
+    func changeFix(_ n: Note, head: Int? = nil, _ edit: (inout NoteFix) -> Void) { Fixes.change(&fixes, n, head: head, edit); saveFixes() }
+    func nudgeFix(_ n: Note, head: Int?, start: Bool, by: Double) { Fixes.nudge(&fixes, n, head: head, start: start, by: by); saveFixes() }
     func clearFix(_ id: String) { fixes.removeAll { $0.id == id }; saveFixes() }
+    /// removes a note's fix and its heads' fixes
+    func clearTieFixes(_ n: Note) { Fixes.clearTie(&fixes, n); saveFixes() }
     func clearFixes() { fixes = []; saveFixes() }
 
     func saveFixes() {
@@ -507,21 +503,23 @@ final class ScoreCanvas: NSView {
         return (b, x0 + (x1 - x0) * f)
     }
 
-    /// the sung note whose head is at a point in this view
-    func note(near pt: NSPoint) -> Note? {
+    /// the sung note whose head is at a point in this view, and which of its heads (from 0; a tie has several)
+    func note(near pt: NSPoint) -> (note: Note, head: Int)? {
         guard let m = player?.map, let doc = pdf.document, let page = pdf.page(for: pt, nearest: true) else { return nil }
         let idx = doc.index(for: page)
         let q = pdf.convert(pt, to: page)
         let y = pageTop(page) - q.y
-        var best: (Double, Note)?
+        var best: (Double, Note, Int)?
         for n in m.notes ?? [] {
-            for h in n.heads where h.page == idx {
+            for (k, h) in n.heads.enumerated() where h.page == idx {
                 let d = hypot(h.x - q.x, h.y - y)
-                if d < 12, best == nil || d < best!.0 { best = (d, n) }
+                if d < 12, best == nil || d < best!.0 { best = (d, n, k) }
             }
         }
-        return best?.1
+        return best.map { ($0.1, $0.2) }
     }
+
+    func whereSung(_ t: Double) -> String? { player?.map.flatMap { Fixes.whereSung(t, $0.bars) } }
 
     /// the beat nearest a point in this view
     func beat(near pt: NSPoint) -> (x: Double, t: Double, bar: Bar)? {
@@ -572,29 +570,47 @@ final class Overlay: NSView {
         if e.clickCount == 2, engine_is_playing() == 0 { engine_set_playing(1) }
     }
     override func rightMouseDown(with e: NSEvent) {
-        guard let c = canvas, let p = c.player, let n = c.note(near: convert(e.locationInWindow, from: nil)) else { return }
-        let fix = p.fixes.first(where: { $0.id == n.id })
+        guard let c = canvas, let p = c.player, let (n, k) = c.note(near: convert(e.locationInWindow, from: nil)) else { return }
+        let whole = p.fixes.first(where: { $0.id == n.id })
         let beat = n.beat == n.beat.rounded() ? String(Int(n.beat)) : String(n.beat)
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let head = menu.addItem(withTitle: "\(p.partName(n.part)), bar \(n.bar), beat \(beat)" + (n.word.isEmpty ? "" : " “\(n.word)”"), action: nil, keyEquivalent: "")
-        head.isEnabled = false
+        func label(_ title: String) { menu.addItem(withTitle: title, action: nil, keyEquivalent: "").isEnabled = false }
         func item(_ title: String, _ on: Bool = false, _ act: @escaping () -> Void) {
             let i = ClosureItem(title: title, act: act)
             i.state = on ? .on : .off
             menu.addItem(i)
         }
-        item("Mute", fix?.mute == true) { p.changeFix(n) { $0.mute.toggle(); if $0.mute { $0.semitones = 0 } } }
-        item("Up a Semitone") { p.changeFix(n) { $0.mute = false; $0.semitones += 1 } }
-        item("Down a Semitone") { p.changeFix(n) { $0.mute = false; $0.semitones -= 1 } }
-        if let f = fix {
+        label("\(p.partName(n.part)), bar \(n.bar), beat \(beat)" + (n.word.isEmpty ? "" : " “\(n.word)”"))
+        /// mute, up and down, and with a fix, its nudges and removal; head nil is the whole note
+        func edits(_ head: Int?, _ fix: NoteFix?, muted: Bool, remove: String) {
+            item("Mute", muted) { p.changeFix(n, head: head) { $0.mute.toggle(); if $0.mute { $0.semitones = 0 } } }
+            item("Up a Semitone") { p.changeFix(n, head: head) { $0.mute = false; $0.semitones += 1 } }
+            item("Down a Semitone") { p.changeFix(n, head: head) { $0.mute = false; $0.semitones -= 1 } }
+            guard fix != nil else { return }
             menu.addItem(.separator())
-            item("Start 20 ms Earlier") { p.changeFix(n) { $0.start = f.start - 0.02 } }
-            item("Start 20 ms Later") { p.changeFix(n) { $0.start = min(f.start + 0.02, f.end - 0.04) } }
-            item("End 20 ms Earlier") { p.changeFix(n) { $0.end = max(f.end - 0.02, f.start + 0.04) } }
-            item("End 20 ms Later") { p.changeFix(n) { $0.end = f.end + 0.02 } }
+            item("Start 20 ms Earlier") { p.nudgeFix(n, head: head, start: true, by: -0.02) }
+            item("Start 20 ms Later") { p.nudgeFix(n, head: head, start: true, by: 0.02) }
+            item("End 20 ms Earlier") { p.nudgeFix(n, head: head, start: false, by: -0.02) }
+            item("End 20 ms Later") { p.nudgeFix(n, head: head, start: false, by: 0.02) }
+            item(remove) { head.map { p.clearFix(n.headID($0)) } ?? p.clearTieFixes(n) }
+        }
+        if n.splits {
+            // a tie: this head alone, then the whole tie
+            let own = p.fixes.first(where: { $0.id == n.headID(k) })
+            let at = k == 0 ? "bar \(n.bar), beat \(beat)" : (c.whereSung(n.heads[k].t!) ?? "")
             menu.addItem(.separator())
-            item("Remove This Fix") { p.clearFix(n.id) }
+            label("This note: \(at) (\(k + 1) of \(n.heads.count) tied)")
+            edits(k, own, muted: own?.mute ?? whole?.mute ?? false, remove: "Remove This Note’s Fix")
+            menu.addItem(.separator())
+            label("Whole tied note")
+            edits(nil, whole, muted: whole?.mute == true, remove: "Remove Fix on Whole Tie")
+            if whole == nil, p.fixes.contains(where: { $0.id.hasPrefix(n.id + "~") }) {
+                menu.addItem(.separator())
+                item("Remove Fixes on Whole Tie") { p.clearTieFixes(n) }
+            }
+        } else {
+            edits(nil, whole, muted: whole?.mute == true, remove: "Remove This Fix")
         }
         NSMenu.popUpContextMenu(menu, with: e, for: self)
     }
@@ -654,9 +670,8 @@ extension Overlay {
         guard let p = c.player, let m = p.map, !p.fixes.isEmpty, let doc = c.pdf.document else { return }
         let notes = m.notes ?? []
         for f in p.fixes {
-            guard let n = notes.first(where: { $0.id == f.id }) else { continue }
             let col: NSColor = p.bypass ? .systemGray : (f.mute ? .systemRed : .systemOrange)
-            for h in n.heads {
+            for h in Fixes.ringed(f, notes) {
                 guard let page = doc.page(at: h.page), c.pdf.visiblePages.contains(page) else { continue }
                 let pt = c.pdf.convert(NSPoint(x: h.x, y: pageTop(page) - h.y), from: page)
                 let ring = NSBezierPath(ovalIn: NSRect(x: pt.x - 9, y: pt.y - 9, width: 18, height: 18))

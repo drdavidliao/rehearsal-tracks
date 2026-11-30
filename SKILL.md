@@ -155,7 +155,8 @@ Set up the rehearsal player for the Shenandoah folder.
 ```
 
 That is `player/README.md`: build the Mac app and write the folder's `player map.json`. The score
-is clickable by the beat, with a choice of parts, tempo, a loop and single-note fixes. Where the folder
+is clickable by the beat, with a choice of parts, tempo, a loop and single-note fixes (one head of a tie on its own, from
+the heads' times in the map; a map made before 2026-11-30 gets them from `player/tie_times.py`). Where the folder
 has a human-sung set sung natively in the correct octave, the map uses those tracks in preference to Cantai output. The track maker's name may not be in the filenames: look for `(Part) Predominant`, `Accompaniment Track` and `Balanced Voices`. A set may be renamed between copies (one set's "Bass 1 Predominant" is byte for byte its "(Baritone) Predominant"), so compare checksums before calling a part missing. Run `player/pitch_guide.py FOLDER XML check` on every map made from human-sung stems: they're sung freely, and an attack fit can be bars out on slow legato singing while every attack-based check looks fine; the README says how to time such a song by its pitches. Run `player/center_stems.py FOLDER --write` and then `player/balance_check.py` on every such map: separated stems keep their mix's stereo, and in some of the track maker's sets that is the part on the left with all the other voices on the right (a stem then plays the whole choir), in others the part at its seat, which the player's pan doubles. On Windows
 or anything else:
 
