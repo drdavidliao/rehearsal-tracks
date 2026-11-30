@@ -552,7 +552,7 @@ def draw_leaf(cx, fm, it, v, p, dm):
             cx.set_source_rgba(1.0, 0.86, 0.2, 0.55 * g * al)
             cx.fill()
         if tid in lit:
-            cols = [fm.S.colours[q] for q in fm.S.W.sort_parts(fm.tok[tid]['parts'])]
+            cols = [fm.S.colours[q] for q in fm.S.W.sort_parts(getattr(v, 'litparts', {}).get(tid, fm.tok[tid]['parts']))]
             top, bot = y - FS * 0.78, y + FS * 0.28
             hh = (bot - top) / len(cols)
             for j, c in enumerate(cols):
@@ -650,8 +650,21 @@ class FlowLesson(Lesson):
     SLIDE = 0.9
 
     def span(self, section):
-        """A section, or 'leaf:ID[+ID...]': the span of those leaves' syllables."""
-        return super().span(section)
+        """A section, or 'leaf:ID[+ID...]': the span of those leaves' syllables. A line's excerpt runs to the end of
+        its own last syllable, then stops before the first other syllable that starts after that (else its tail
+        plays, and lights, words the lesson hasn't put up yet). Other parts' words sung over the line stay, lit
+        where they sit. The lead-in keeps the music before the line, which may hold the end of the line before:
+        lit where it sits if on screen, unseen if not yet put up."""
+        a, b = super().span(section)
+        if isinstance(section, str) and section.startswith('leaf:'):
+            ids = set(self.ids_of(section))
+            end = max(self.last[i] for i in ids)
+            nxt = [self.first[t] for t in self.first if t not in ids and self.first[t] >= end - 1e-3]
+            if nxt:
+                b = max(min(b, min(nxt) - self.CUT), end - self.CUT)
+        return a, b
+
+    CUT = 0.08   # s before the next line's first lit syllable
 
     def ids_of(self, sec):
         if isinstance(sec, str) and sec.startswith('leaf:'):
@@ -690,6 +703,11 @@ class FlowLesson(Lesson):
         # a later chorus lights the chorus-1 leaves, with its own numerals
         raw = v.lit
         v.lit = tuple(d for i in raw for d in fm.alias.get(i, [i]))
+        # the colours are the parts singing NOW (the sung syllable's), never those of the chorus-1 syllable it lights
+        v.litparts = {}
+        for i in raw:
+            for d in fm.alias.get(i, [i]):
+                v.litparts[d] = v.litparts.get(d, frozenset()) | frozenset(fm.tok[i]['parts'])
         v.pulse = {d: g for i, g in v.pulse.items() for d in fm.alias.get(i, [i])}
         v.numset = None
         seg = next((s for s in reversed(self.segs) if s['t0'] <= t), None)
@@ -711,7 +729,7 @@ class FlowLesson(Lesson):
                     for i in p['glow']:
                         v.epulse[i] = round(max(v.epulse.get(i, 0), g), 3)
         v.extra_key = (tuple(sorted(v.reveal.items())), tuple(sorted(v.epulse.items())), v.numset,
-                       tuple(sorted(v.offset.items())))
+                       tuple(sorted(v.offset.items())), tuple(sorted((d, tuple(sorted(q))) for d, q in v.litparts.items())))
         return v
 
     def pool(self):

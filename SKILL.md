@@ -3477,6 +3477,12 @@ renders only the distinct frames. The page never moves: no camera, no zoom.
   hold the lyric sheet's rows word for word with the sheet's bold key words, emoji, part tags and lights;
   the parts' colour legend stays on screen. A later chorus is lit on the first chorus's leaves through an
   alias, aligned **word by word**: one chorus sang "believe" on one syllable where another had "be-lieve".
+  The alias answers *where* a sung syllable is drawn, never *who* sings it: the highlight's colours are the
+  parts singing the later chorus's syllable (a line only baritones and basses sang the first time was sung by
+  everyone the second time, and showed two colours). A line sung on its own runs to the end of its own last
+  syllable and stops before the first other syllable that starts after that, or its tail plays the next
+  line's opening words before the lesson has put them up; other parts' words sung over the line stay, lit
+  where they sit.
 - **Roman numerals over the words** need the chords analysed from the score (voices and accompaniment):
   count a pitch sung by several parts at once once (unison voices otherwise drown the chords), take the bass
   from the downbeat, and list every chord whose fit has a near rival of the other major/minor colour, then
@@ -3487,6 +3493,13 @@ renders only the distinct frames. The page never moves: no camera, no zoom.
   LUFS): every sung syllable has a place on the map; every taught row is in exactly one leaf; no box overlaps
   another; **no connector passes through a box it doesn't join** (an arc to a far column cut the corner of a
   taller leaf in between); every item is revealed before the first whole-song pass.
+- **Check highlights against the source, not against the code that draws them.** For every light frame of
+  every sing, rebuild what should be lit from the lights file and the score's parts (place through the alias,
+  colours from the sung syllable) and compare it with the view, place and colours both; every lit word is on
+  a leaf fully on screen (the one exception: the lead-in before a line, where the end of the line before may
+  sound on a leaf not yet put up, which isn't drawn at all). Every narration pulse is a word the phrase says,
+  on the map, on a leaf shown while it pulses (a phrase naming "somehow you will" pulsed "believe").
+  A check that only asks "is the lit word somewhere on the map" passes all of these.
 
 ## Step 11 — Note-learning lesson plans
 
