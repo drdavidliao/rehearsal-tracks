@@ -201,6 +201,15 @@ and loads it afresh whenever the player restarts, so a rebuilt chyron.html shows
 http://localhost:8766/ directly works too, but a source loaded while the player is closed stays blank until it's
 refreshed (Refresh cache of current page in its properties), and it keeps the page it loaded across restarts.
 
+If port 8766 is in use when the player starts, the player takes 18766, or then 28766, and says so; the loader asks on
+all three and takes only the player's answer, so OBS needs nothing. Stopping the other program doesn't free the port at
+once: macOS holds it for up to 30 seconds after its last connections, so a player that tried only once would miss it.
+With all three in use the player keeps trying every second. An OBS source pointed at http://localhost:8766/ directly
+can't follow: use the loader. `needle/server.py` refuses these ports, and `needle/rehearsal_status.py` looks on all
+three. The list is in `ChyronServer.swift`, `chyron-obs.html` and those two scripts. `python3 player/chyrontest/test.py`
+takes ports with other programs and checks the player's server (built alone from `ChyronServer.swift` and
+`chyrontest/main.swift`) still gets one.
+
 It shows the song, ▶ or ❚❚ and where the playhead is, who's heard (Tutti, a part, or the parts checked under Other, with
 "(a cappella)" when the accompaniment is off), the loop if one is on, and a box for each section checked to rehearse, the
 one playing filled in. Where is said as at rehearsal: "B", "1 after B", "2 before C", otherwise "B: 34"; with marks that
@@ -246,7 +255,8 @@ the player (`&bg=556` gives it a background outside OBS).
 http://localhost:8766/state is the same as JSON, with the bar, beat, section, tempo, loop ends, the sections checked and
 whether the card is on, and the announcement while it's showing; `/state?at=SECONDS` describes another moment of the song, `&lead=MS` the playhead that far ahead, and `started` changes with each run of
 the player. Only this Mac can reach it. Another port: `defaults write local.rehearsal.player chyronPort -int 8770`, or
-`-chyronPort 8770` after the app's path for one run; the loader then takes `port=8770` among its options.
+`-chyronPort 8770` after the app's path for one run; the loader then takes `port=8770` among its options, and the player
+tries only that port.
 
 ## Correcting a note
 

@@ -10,7 +10,8 @@ will check next. It follows the system's light or dark mode.
     python3 needle/server.py --cmd "python3 my_status.py"   # or: a command that prints the status, run on every fetch
     python3 needle/server.py --cmd "python3 needle/demo_status.py"   # a made-up batch, to see it
 
-It serves on http://localhost:8765 (`--port` for another). To keep it in Claude Code's side panel, add it to the project's
+It serves on http://localhost:8765 (`--port` for another, but not 8766, 18766 or 28766: those are the Rehearsal Player's,
+for its chyron in OBS, and the server refuses them). To keep it in Claude Code's side panel, add it to the project's
 `.claude/launch.json` (absolute paths) and ask Claude to start it; the page updates itself, with no reloading:
 
     {"version": "0.0.1", "configurations": [{"name": "needle", "runtimeExecutable": "python3",

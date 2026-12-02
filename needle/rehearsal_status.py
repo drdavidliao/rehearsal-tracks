@@ -21,7 +21,8 @@ import argparse, datetime, glob, json, os, plistlib, re, signal, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STORE = os.path.join(HERE, '.rehearsal')
-STATE_URL = 'http://localhost:8766/state'
+# the player's ports, as in ChyronServer.ports: it moves on when another program has the first
+STATE_URLS = [f'http://127.0.0.1:{p}/state' for p in (8766, 18766, 28766)]
 EPS = 0.002
 KEYS = ('folder', 'song', 'playing', 'bar', 'pass', 'section', 'mode', 'tempo', 'song_tempo', 'marked')
 
@@ -34,7 +35,16 @@ def today_log():
 
 # ---- polling ---------------------------------------------------------------------------------------------------------
 
-def poll(log, url, quiet_exit=600):
+def player_state(urls):
+    """the player's state from the first address where the player, not some other program, answers"""
+    for u in urls:
+        try: s = json.load(urllib.request.urlopen(u, timeout=2))
+        except Exception: continue
+        if isinstance(s, dict) and 'started' in s: return s
+    raise OSError('the player is not running')
+
+
+def poll(log, urls, quiet_exit=600):
     """Append the player's state to log whenever it changes (not its time alone). Stops when nobody has asked for the
     status for quiet_exit seconds, so a forgotten poller doesn't run all week."""
     os.makedirs(STORE, exist_ok=True)
@@ -44,7 +54,7 @@ def poll(log, url, quiet_exit=600):
     while True:
         if os.path.exists(beat) and time.time() - os.path.getmtime(beat) > quiet_exit: return
         try:
-            s = json.load(urllib.request.urlopen(url, timeout=2))
+            s = player_state(urls)
             rec = {k: s.get(k) for k in KEYS} if s.get('song') else {'folder': None}
             if rec.get('folder'): rec['time'] = s.get('time')
         except Exception:
@@ -261,14 +271,14 @@ def main():
     ap.add_argument('--tag', default='Today')
     ap.add_argument('--log', help='the event log (default: needle/.rehearsal/<today>.jsonl)')
     ap.add_argument('--poll', action='store_true', help='poll the player and log what changes')
-    ap.add_argument('--url', default=STATE_URL)
+    ap.add_argument('--url', help="the player's /state, if not on one of its usual ports")
     ap.add_argument('--no-poll', action='store_true', help="don't start the poller (for a logged rehearsal)")
     ap.add_argument('--at', help='the status as at this time (HH:MM, or epoch seconds); later events are ignored')
     ap.add_argument('--from', dest='start', help="the rehearsal's start, HH:MM, for pace.html (its ?from= wins)")
     ap.add_argument('--until', help="the rehearsal's end, HH:MM, for pace.html (its ?until= wins)")
     ap.add_argument('--guess', type=float, default=3.0, help='wall-clock over playing time before anything has finished')
     a = ap.parse_args()
-    if a.poll: return poll(a.log, a.url)
+    if a.poll: return poll(a.log, [a.url] if a.url else STATE_URLS)
     if not a.no_poll: ensure_poller(a.log)
     log = a.log or today_log()
     events = [json.loads(l) for l in open(log)] if os.path.exists(log) else []

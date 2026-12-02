@@ -67,12 +67,12 @@ final class Player: ObservableObject {
         say((voices != nil ? "Voices: " + stretchNames[Int(voiceMethod)] : "Instruments: " + stretchNames[Int(instMethod)]) + at)
     }
 
-    func say(_ s: String) {
+    func say(_ s: String, for seconds: Double = 3) {
         toast = s
         toastWork?.cancel()
         let w = DispatchWorkItem { [weak self] in self?.toast = nil }
         toastWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: w)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: w)
     }
     @Published var map: SongMap?
     @Published var songName = ""
@@ -1004,7 +1004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { openFolder() }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.player.tick() }
         RunLoop.main.add(timer!, forMode: .common)
-        chyron = ChyronServer(state: { [weak self] in self?.player.chyronState(at: $0, lead: $1) ?? [:] }, failed: { [weak self] in self?.player.say($0) })
+        chyron = ChyronServer(state: { [weak self] in self?.player.chyronState(at: $0, lead: $1) ?? [:] }, tell: { [weak self] in self?.player.say($0, for: 8) })
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
@@ -1058,9 +1058,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if a.runModal() == .alertFirstButtonReturn { player.clearFixes() }
     }
     @objc func copyChyron() {
+        guard let a = chyron?.address else { return player.say("The chyron has no port yet: they're all in use") }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(ChyronServer.address, forType: .string)
-        player.say("Copied \(ChyronServer.address): in OBS, add a Browser Source with this URL")
+        NSPasteboard.general.setString(a, forType: .string)
+        player.say("Copied \(a): in OBS, add a Browser Source with this URL")
     }
     @objc func toggleTwo() { player.twoPages.toggle(); player.score?.setTwoPages(player.twoPages) }
 

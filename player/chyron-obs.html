@@ -2,6 +2,8 @@
 <!-- The chyron for OBS, opened as a local file so that it's there even while the player isn't. It asks the player every
      half second; once the player answers it shows the chyron, and when the player restarts it loads the chyron afresh, so a
      rebuilt chyron.html shows without touching OBS.
+     The player moves to another port when a different program has 8766, so this asks on each of them and takes only an
+     answer that is the player's. The list is the same as ChyronServer.ports.
      Options are chyron.html's (style=broadcast, layout=stack, accent=..., scale=...), after ? or # in the address, plus
      port=8766 for a player on another port. -->
 <html><head><meta charset="utf-8"><title>Rehearsal chyron (OBS)</title>
@@ -13,24 +15,36 @@
 <iframe id="f" allowtransparency="true"></iframe>
 <script>
 const opts = new URLSearchParams(location.search || location.hash.slice(1));
-const base = `http://localhost:${parseInt(opts.get('port')) || 8766}/`;
+const PORTS = parseInt(opts.get('port')) ? [parseInt(opts.get('port'))] : [8766, 18766, 28766];
 opts.delete('port');
 const frame = document.getElementById('f');
-let run = null;
-async function probe() {
+let run = null, at = null;      // the player's run whose chyron is showing, and the port it answered on
+// the run of the player on a port; null if nothing answers there, or something else does
+async function ask(port) {
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(), 2000);
   try {
-    const r = await fetch(base + 'state', { cache: 'no-store' });
-    const s = await r.json();
-    const id = String(s.started ?? 'up');
-    // first answer, or a new run of the player: load its chyron (the v= keeps a cached copy out)
-    if (id !== run) {
-      run = id;
-      opts.set('v', Date.now());
-      frame.src = base + '?' + opts.toString();
-    }
+    const s = await (await fetch(`http://127.0.0.1:${port}/state`, { cache: 'no-store', signal: stop.signal })).json();
+    return typeof s.started === 'number' ? String(s.started) : null;
   } catch (e) {
-    // not running: the chyron hides itself, and this keeps asking
+    return null;
+  } finally {
+    clearTimeout(late);
   }
+}
+async function probe() {
+  let port = at, id = at && await ask(at);
+  if (!id) {
+    const ids = await Promise.all(PORTS.map(ask));
+    const i = ids.findIndex(x => x);
+    if (i >= 0) { port = PORTS[i]; id = ids[i]; }
+  }
+  // first answer, a new run of the player, or another port: load its chyron (the v= keeps a cached copy out)
+  if (id && (id !== run || port !== at)) {
+    run = id; at = port;
+    opts.set('v', Date.now());
+    frame.src = `http://127.0.0.1:${port}/?${opts}`;
+  }
+  // with no answer the chyron hides itself, and this keeps asking
   setTimeout(probe, 500);
 }
 probe();

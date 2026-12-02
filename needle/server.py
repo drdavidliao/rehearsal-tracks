@@ -13,6 +13,8 @@ The status format is in README.md. The server adds "now" (this machine's clock, 
 """
 import argparse, datetime, http.server, ipaddress, json, os, shlex, socketserver, subprocess
 
+PLAYER_PORTS = (8766, 18766, 28766)     # the Rehearsal Player's chyron (ChyronServer.ports): never taken here
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
@@ -23,6 +25,7 @@ def main():
     ap.add_argument('--port', type=int, default=8765)
     ap.add_argument('--host', default='127.0.0.1', help='0.0.0.0 to answer other devices on this network too')
     a = ap.parse_args()
+    if a.port in PLAYER_PORTS: ap.error(f"port {a.port} is the Rehearsal Player's, for its chyron in OBS: give another --port, say 8786")
     if not (a.status or a.cmd): ap.error('give a status file or --cmd')
 
     def status():

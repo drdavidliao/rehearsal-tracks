@@ -2,10 +2,9 @@
 //   http://localhost:8766/        the chyron (player/chyron.html, in the app's Resources), on a see-through background
 //   http://localhost:8766/state   what it shows, as JSON; /state?at=SECONDS as if the playhead were there;
 //                                  &lead=MS for where it will be that many milliseconds from now
-// The port is the "chyronPort" default. Only this Mac can reach it.
+// Another program on 8766 moves it to the next of ChyronServer.ports (ChyronServer.swift). Only this Mac can reach it.
 import AppKit
 import CEngine
-import Network
 
 extension Player {
     /// a bar in play order, with the time through a repeat: "17", "17 (2nd time)"
@@ -93,71 +92,3 @@ extension Player {
 
 /// a stamp for this run of the player (set at the first request): a page that sees it change knows the player restarted
 let playerStarted = Date().timeIntervalSince1970
-
-/// a little HTTP server on the loopback address, answered on the main thread, where the player's state lives
-final class ChyronServer {
-    static var port: UInt16 { UInt16(UserDefaults.standard.integer(forKey: "chyronPort")).nonZero ?? 8766 }
-    static var address: String { "http://localhost:\(port)/" }
-    let listener: NWListener
-    let state: (Double?, Double) -> [String: Any]
-
-    init?(state: @escaping (Double?, Double) -> [String: Any], failed: @escaping (String) -> Void) {
-        self.state = state
-        let params = NWParameters.tcp
-        params.allowLocalEndpointReuse = true
-        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: Self.port)!)
-        guard let l = try? NWListener(using: params) else { return nil }
-        listener = l
-        l.newConnectionHandler = { [weak self] c in
-            c.start(queue: .main)
-            self?.read(c, Data())
-        }
-        l.stateUpdateHandler = { s in
-            if case .failed(let e) = s { failed("The chyron couldn't use port \(Self.port): \(e.localizedDescription)") }
-        }
-        l.start(queue: .main)
-    }
-
-    private func read(_ c: NWConnection, _ got: Data) {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, done, err in
-            guard let self else { c.cancel(); return }
-            let all = got + (data ?? Data())
-            if let head = String(data: all, encoding: .utf8), head.contains("\r\n\r\n") {
-                let path = head.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
-                self.answer(c, path)
-            } else if done || err != nil || all.count > 65536 {
-                c.cancel()
-            } else {
-                self.read(c, all)
-            }
-        }
-    }
-
-    private func answer(_ c: NWConnection, _ path: String) {
-        let route = path.split(separator: "?").first.map(String.init) ?? "/"
-        let (status, type, body): (String, String, Data)
-        switch route {
-        case "/state":
-            let items = URLComponents(string: path)?.queryItems ?? []
-            let at = items.first { $0.name == "at" }?.value.flatMap(Double.init)
-            // lead: milliseconds ahead of the playhead, for OBS's delay
-            let lead = (items.first { $0.name == "lead" }?.value.flatMap(Double.init) ?? 0) / 1000
-            let d = (try? JSONSerialization.data(withJSONObject: state(at, min(max(lead, 0), 2)), options: [.sortedKeys])) ?? Data("{}".utf8)
-            (status, type, body) = ("200 OK", "application/json", d)
-        case "/", "/index.html":
-            // read on every request, so a changed chyron.html in the app shows at the next reload
-            if let u = Bundle.main.url(forResource: "chyron", withExtension: "html"), let d = try? Data(contentsOf: u) {
-                (status, type, body) = ("200 OK", "text/html; charset=utf-8", d)
-            } else {
-                (status, type, body) = ("404 Not Found", "text/plain", Data("chyron.html isn't in the app: build it with build.sh".utf8))
-            }
-        default:
-            (status, type, body) = ("404 Not Found", "text/plain", Data("not here".utf8))
-        }
-        let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n"
-            + "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
-        c.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in c.cancel() })
-    }
-}
-
-extension UInt16 { var nonZero: UInt16? { self == 0 ? nil : self } }
