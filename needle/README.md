@@ -72,6 +72,10 @@ Rules for whoever keeps the steps file:
 - **Done means checked.** A step gets its `end` only once its output is checked and in place. A first draft still being
   checked or fixed stays running, with a `state` that says so ("draft made; fixing caption collisions"). Marking the draft
   done shows a finish that isn't real, and the reader will notice.
+- **One task at a time.** When a new request starts, move the finished task's steps to an archive file beside the steps file;
+  a needle that keeps every earlier task is a list nobody reads.
+- **Close or split a step the moment it changes.** An open step that is past its guess pushes the estimate later every
+  minute, though nothing is late: the render was done and its checks were being rewritten under the same open step.
 - **Rework reopens its step.** When a later check sends a step's output back (a render redone because the checks found a
   fault in it), remove that step's `end` and give it a `state` saying why; don't let the redo run inside the checking
   step. Folded in, the redo hides as checking time, the step's measured pace reads faster than it was, and every later

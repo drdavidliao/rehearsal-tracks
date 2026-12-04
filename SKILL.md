@@ -2647,6 +2647,12 @@ start times. Run it after any change to `FRAG`.
 `score_video.py`, `lyric_sheet.py`, `mixset/retime.py` and `dance_sync.py` do this; anything new that writes an MP4
 does too (a one-off render in a song's `_build/` included), and a long render's path is given to the user while it runs.
 
+**A video that grows by sections is rendered in cached chunks.** When each new section of a frame-by-frame video is added,
+redrawing the earliest sections wastes time. Number frames from a fixed zero in the song, cut
+them into chunks (300 frames), and fingerprint each by drawing one frame in 12; draw only chunks whose fingerprint is new.
+Encode chunks without B-frames (`-bf 0`) so they join by stream copy, then check the frame count and the sound offset of the
+joined file. A change shorter than the sampling gap can slip through: redraw everything after one.
+
 A **follow-along video** is the score on screen with each note, and its syllable,
 lighting up in its part's colour while it sounds, over one of the rehearsal mp3s
 (no new audio). The singers this is for may not read
@@ -3396,6 +3402,46 @@ More from the same kind of job as 10.3b (a second song; scripts and every measur
   (group staves by system: a tall system's piano staff can cross the middle), fading over 0.4 s and in before ink
   arrives.
 
+**A third job (2026-12-01): a room dancing to the tracks slowed by a phone app, footage over a dance-moves chart, the
+tracks as the clock.** Scripts and every measurement are in that song's `_build/` folder (its footage design doc).
+- **Slowed playback of the tracks themselves is easy to sync by chroma, not by onsets.** First test the slowdown
+  (pitch-class histogram against the track: pitch kept, or a −5 semitone tape slowdown at 75%). Then fit
+  `track = r·MOV + c` by chroma three ways: the room's vocal stem against Balanced, its instrumental against the
+  Accompaniment, and the full mix. They agreed within 40 ms, with no drift by thirds of the song. Onsets correlated
+  0.06 and locked to random beats: the app's crude stretch smears attacks.
+- **Speed the room's speech up with the video, and take the tracks' copy out of it.** Separate the room audio,
+  rubberband the vocal stem by the map's ratio (check it against the map), then subtract the tracks' own separated
+  voices (magnitudes smeared ±5 frames for reverb and sync slack). At 3× over-subtraction the instructor vanished
+  with the singing in the loud stretches; 1.5× kept them. Judge by whisper on the speech track alone: on the full
+  mix whisper hallucinates numbers and lyrics, and its results shift between runs.
+- **Whisper's DTW word times can sit seconds off at the start of a clip.** One run on a clip starting at 90 s put
+  the same calls 6 s earlier than a run on the whole file. A third run, on a clip starting elsewhere, settled it.
+  Use only times two runs agree on.
+- **Very wide strip, one person:** at 3.2:1 and full body height, the strip is wider than the whole line of
+  dancers, so zooming can't isolate one dancer. Keep the scale, narrow a lit window round them, and dim the rest
+  (soft edges). A follow-cam moves the window's content with a critically damped spring on the chest point.
+- **Who is who:** tracker ids swap people. Assign per frame (Hungarian) on clothing colour plus distance moved on
+  the stabilised floor, with zones (crew on the platform, nobody in the front chairs). Check by eye on contact
+  sheets.
+- **Covering a bystander: cover the whole person** with a flat, feathered patch in their clothing colour, never
+  just a part of them (a patch there points at it). Cover them in every frame they are in, standing too: insignia or
+  another unwanted visual feature can be visible in various positions and postures, and posture rules ("bent over",
+  kneeling spans read by eye) left gaps. Find them by
+  clothing colour, not by the person labeller, hold the patch in wall coordinates through detection gaps, cut
+  people in front of them out of the patch, and review the output strip by eye once a second.
+  A held patch goes wrong when the person moves during the gap: it slid wholly behind a dancer who was cut out of it,
+  so nothing showed and the person did. Where their colour can't be read (bent over, back to the camera), take the
+  labeller's boxes that link up frame by frame with the colour detections, cover a gap by the union of the boxes at
+  both ends, and make the censor check test that evidence too, not only the colour detections.
+- **Fill a footage gap from a repeat:** where a run stopped before a passage that repeats earlier steps, show the
+  earlier footage there, mapped beat by beat (piecewise linear on the map's beat times), with its framing and censor,
+  labelled as a repeat; the instructor's calls for it may be repeated too. Ask which written version is right.
+- **Start at the backing's first sound**, not at track time 0: no dead time with people waiting.
+- **The instructor's spoken calls as a queue** (asked for like Dance Dance Revolution): each call enters the lane
+  when it is said and reaches a NOW line on its target bar, so a call made ahead is seen to be ahead. Where the
+  live call and the written sheet differ, the live call is shown and marked "≠ sheet", with the sheet's version
+  beside it while it is lit.
+
 ### 10.3d Practice videos drawn from step tables (`dance/`)
 
 For a number the group has to dance: each dancer's own feet from above on a phone, everyone from above on a still floor, and the
@@ -3724,6 +3770,18 @@ anywhere, so the plan always covers every letter.
     the last, one per system and per run of adjacent staves. Two parts only an
     octave apart get dashed boxes if it lasts two bars or more; single bars of
     that are everywhere and are left alone.
+
+### 11.2a Instructor scripts from a director's notes
+
+When a director's emailed notes become a script to read aloud, the voice is a master class run to the
+minute: terse, complete imperative sentences, every moment planned. "Fill in" means the missing verbs and words that
+make shorthand into speech ("seat belt, tray table" becomes "Fasten your seat belt and lock your tray table"), not chat. No
+warm-up lines ("Get a pencil out", "Let's go through..."): assume pencils are in hand. Each point is: who, page and
+measure, the fix stated as an action on beats, then scripted "Listen." / "Sing." with the player setting under each. One
+point per page, with a score excerpt and the notes in question highlighted, so the reader never looks away to the player.
+Every command is a physical action at a place, never a state of mind: not "Expect each tempo change" but "Above the last
+beat of measure 47, draw two arrowheads pointing right" (one measure early, where the eyes are before the change), with the
+mark drawn into the excerpt.
 
 ### 11.3 Not done yet
 
