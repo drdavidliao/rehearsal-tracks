@@ -1,0 +1,38 @@
+# A phone film of the example dance, drawn by make_film.py (no real people): what the scripts in dance/footage/ need to know.
+film = "film.mp4"
+
+[wall]                       # what the picture is steadied on
+reference = 20.0             # film s of a frame that shows the wall well; its pixels are the "canvas" of everything below
+top = 0.45                   # the upper part of the frame that is wall and not dancers
+# an upright thing that must stay upright and in place: near canvas x, between two heights, its width in px, darker or lighter than the wall
+plumb = { x = 866, y = [40, 250], width = [8, 30], dark = true }
+
+[seeds]                      # who is who: track numbers read off work/film/tracks_*.jpg  (people.py tracks)
+A = [5, 22]
+B = [7, 30]
+C = [20, 0]
+X = [13, 19, 26]
+
+[crew]                       # in the film but not dancing; feet above this canvas height are not a dancer's, below it not the crew's
+who = ["X"]
+max_foot = 592
+
+[strip]
+size = [1920, 600]
+mirrored = true              # as in a mirror: what people copy from
+note = "rehearsal film, mirrored"
+
+[[framing]]                  # who is in the picture, from which moment on
+from = "1:1"
+who = ["A", "B", "C"]
+
+[[framing]]
+from = "5:1"
+who = ["B"]                  # fewer than all: the rest of the strip is dimmed round them
+
+[[framing]]
+from = "7:1"
+who = ["A", "B", "C"]
+
+[cover]                      # somebody who must not be recognisable: a flat patch of their shirt's colour over the whole person
+who = "X"

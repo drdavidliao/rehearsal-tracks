@@ -1,0 +1,29 @@
+# An invented dance for trying the tools: three made-up dancers, twelve bars, a click track (make_click.py).
+title = "Example dance"
+sound = "click.wav"
+lead_in = 3.0            # seconds before bar 1 (the title card)
+tail = 1.0               # seconds after the last bar
+
+[beats]                  # or:  map = "player map.json"   (bars with num, beat_t and end_t, as player/ writes them)
+bpm = 100
+beats_per_bar = 4
+bars = 12
+first = 0.5              # bar 1 beat 1 in the sound file
+
+[room]
+width_ft = 18            # how wide the picture from above is; leave out and it is fitted to the dancers
+
+[[dancers]]              # left to right as the audience's back row would see them from above
+name = "A"
+steps = "A.txt"
+colour = "#f0c24a"
+
+[[dancers]]
+name = "B"
+steps = "B.txt"
+colour = "#f05f5a"
+
+[[dancers]]
+name = "C"
+steps = "C.txt"
+colour = "#aa8cff"

@@ -1,0 +1,35 @@
+# B: mostly A's feet, moved over; the turns mirrored
+card "A: not this one, your turns are the other way."  !
+start   0 0  0
+partner 1:1 A
+copy A 1-4 to 1  move 4.5 0
+
+# 5-6 mirrored from A: A starts on the right foot, so B changes feet first
+do   5:1 5:4  "TURN LEFT"
+step 5:1 R  .55 .35      "in place" @seen
+turn 5:2 5:4.5  -360  "TURN"
+step 5:2 L  -.10 .30     "turn"    @seen
+step 5:3 R  -.75 -.15    "turn"    @seen
+step 5:4 L  -1.25 .25    "turn"    @seen
+do   6:1 6:4  "TURN RIGHT"
+turn 6:1 6:3.5  360  "TURN"
+step 6:1 R  -.35 .05     "turn"    @seen
+step 6:2 L  .10 -.35     "turn"    @seen
+step 6:3 R  .75 0        "turn"    @seen
+step 6:4 L  .10 0        "close"   @seen
+
+copy A 7-8 to 7  move 4.6 0
+free 9:1 10:1 "DO WHAT YOU LIKE"  "A and B"  "back to your place"
+
+# 10 the partner goes round: turn with them
+do   10:1 11:1  "TURN as A goes round"
+turn 10:1 10:4.5  360  "TURN"
+step 10:1 R  .35 0      "pivot"  @seen
+step 10:2 L  -.15 .42   "pivot"  @seen
+step 10:3 R  -.62 0     "pivot"  @seen
+step 10:4 L  -1.15 -.35 "pivot"  @seen
+ask  11:1 12:1  "ASK C"  "how do we get from the lap to the last hop?"
+do   12:1 12:4  "HOP, hold"
+hop  12:1 L   -.35 0    "hop"  @seen
+hop  12:1 R   .35 0     "hop"  @seen
+count 12:1 "hop"

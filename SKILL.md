@@ -3396,6 +3396,23 @@ More from the same kind of job as 10.3b (a second song; scripts and every measur
   (group staves by system: a tall system's piano staff can cross the middle), fading over 0.4 s and in before ink
   arrives.
 
+### 10.3d Practice videos drawn from step tables (`dance/`)
+
+For a number the group has to dance: each dancer's own feet from above on a phone, everyone from above on a still floor, and the
+rehearsal film as stick figures, all from a folder with a beat map and one text table of steps per dancer. `dance/README.md` has the
+format, the order of work and the lessons; `sh dance/example/run.sh` makes an invented example with every check. The dance's own
+folder (tables, film, names) stays outside this repository.
+
+The main rules:
+- **A landing is announced ahead and complete on the beat, and the sound is then a 32nd note late**, scaled by the speed, so the picture
+  leads. Change the audio only; copy the picture.
+- **Check shoe against shoe** (`toes.py`), not body against body, before anybody sees several dancers in one picture.
+- **Mark guesses on screen**, and where nobody knows, ask in the video; don't invent steps. One dancer who knows the piece is the
+  reference, and slips of the others are written down, not followed.
+- **Check the file against the table**: pixels at each step's moment, each count and card from the beats, and the feet of every bar against a
+  list typed separately.
+- **Never redraw unchanged frames**: the chunk cache, then `compare.py OLD NEW`.
+
 ### 10.4 Old videos retimed onto new audio (`mixset/`)
 
 When a song already has its follow-along videos and new audio arrives in a different

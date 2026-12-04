@@ -1,0 +1,5 @@
+# What each bar's feet should be, typed from the film or the notes and NOT from the tables (check_steps.py compares).
+# capital = takes weight, small = tap or kick, a small pair = both feet at once, - = nothing
+A  1 RLRl  LRLr  RLRL  rRlL  RLRl  LRLr  lrlr    -  -  RLRLRLRL  -  lr
+B  1 RLRl  LRLr  RLRL  rRlL  RLRL  RLRL  lrlr    -  -  RLRL      -  lr
+C  1 RLRl  LRLr  RLRL  rRlL  RLRL  RlLR  Lr      -  -  RLRl      -  lr

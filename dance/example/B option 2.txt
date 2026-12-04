@@ -1,0 +1,11 @@
+# another way for B's turns in bars 5 and 6, for options.py
+replace 5-6
+do   5:1 5:4  "Step, TURN LEFT slowly"
+turn 5:2 6:3  -360  "TURN"
+step 5:1 R   .55 .35     "in place" @guess
+step 5:3 L  -.15 .25     "turn"     @guess
+step 6:1 R  -.45 -.40    "turn"     @guess
+step 6:3 L   .00 .05     "close"    @guess
+do   5:4 7:1  "Slow TURN, close"
+slide 6:4 R  .70 0
+slide 6:4.5 L .10 0

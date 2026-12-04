@@ -26,3 +26,8 @@ bench/
 .claude/launch.json
 needle/.demo_start
 needle/.rehearsal/
+
+# what the dance tools make in the example folder (dance/example/run.sh makes it again)
+dance/**/work/
+dance/example/apart.json
+dance/example/*.png

@@ -1,0 +1,39 @@
+# C: the same grapevines, then on their own
+card "A and B: not this one."  !
+start   3.6 0  0
+partner 1:1 B
+copy A 1-4 to 1  move 8.1 0
+
+do   5:1 7:1  "Walk to B, KICK"
+turn 5:1 5:2  -90  "TURN"
+step 5:1 R  3.75 .50     "cross"   @seen
+step 5:2 L  2.90 .20     "walk"    @seen
+step 5:3 R  1.90 .70     "walk"    @seen
+step 5:4 L  1.60 .05     "walk"    @seen
+step 6:1 R  1.90 .70     "rock"    @seen
+kick 6:2 L  .95 .20      "kick"    @seen
+step 6:3 L  2.10 .10     "back"    @seen
+step 6:4 R  3.10 .65     "back"    @seen
+
+do   7:1 8:1  "Face front"
+turn 7:1 7:2  90  "TURN"
+step 7:1 L  3.25 0       "front"   @seen
+tap  7:2 R  3.95 0       "close"   @seen
+
+# 8 C dances while the others wait, 9 the other way round
+free 8:1 9:1  "DO WHAT YOU LIKE"  "C alone"  "back to your place"
+do   9:1 10:1 "Wait for A and B"
+wait 9:1 10:1 "WAIT"  "A and B dance"  "your turn"
+
+# 10 clear of the lap: three steps to the right, up on the balls of the feet
+do   10:1 11:1  "Out of the way"
+step 10:1 R  4.75 0      "side"    @seen
+step 10:2 L  4.15 -.10   "close"   @seen
+step 10:3 R  5.55 0      "side"    @seen
+tap  10:4 L  4.90 0      "close"   @seen
+heel R 10:3 11:1
+do   11:1 12:1  "Hold"
+do   12:1 12:4  "HOP, hold"
+hop  12:1 L  4.90 .20    "hop"  @seen
+hop  12:1 R  5.60 .20    "hop"  @seen
+count 12:1 "hop"
