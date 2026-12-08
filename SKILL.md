@@ -3785,10 +3785,14 @@ mark drawn into the excerpt.
 
 ### 11.2b A review list late in the term: the tricky spots, stated exactly
 
-Near a concert, a review pass covers only what is likely to go wrong, not whole songs: the hardest 4-bar stretches per
-part (the planner's `rhythm_score + pitch_score`, top 10% across the term's songs), the almost-repeats at the bar that
-changes, odd-length bars and tempo or feel changes, and the director's own flags. Leave out block-chord letters, exact
-repeats, easy entries and endings. Say exactly what changes in each spot ("basses 69: 'town' stops at the barline; in 53
+Near a concert, a review pass covers only what is hard to read even for choristers who read music, not whole songs.
+Rank it by a published standard, not a home-made score: ABRSM's sight-singing parameters (Singing for Musical Theatre
+syllabus, "Sight-singing parameters" table, grades 1–8; once a feature is introduced it holds for higher grades). Grade
+every bar of every part; list the stretches with features the table never allows (semiquaver syncopations, semiquaver
+rests, triplets tied over a beat, tritone and major-7th leaps), ranked by how densely they are packed. Say which of your
+readings fill the table's silences. Almost-repeats are listed only where the expected note isn't there (a phrase that
+stops at the barline this time, nothing on beat 1); "this letter is a bit different" is of mild interest only. Leave out
+block-chord letters, exact repeats, easy entries and endings. Say exactly what changes in each spot ("basses 69: 'town' stops at the barline; in 53
 it was held a semibreve into 54"), never "it's a bit different". Choristers want the exact answer even where pop rhythms
 fall between the notation's cracks; "sing what you like, it won't matter" upsets them. Label each spot with its words so
 singers can find it without counting bars.
