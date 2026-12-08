@@ -3783,6 +3783,16 @@ Every command is a physical action at a place, never a state of mind: not "Expec
 beat of measure 47, draw two arrowheads pointing right" (one measure early, where the eyes are before the change), with the
 mark drawn into the excerpt.
 
+### 11.2b A review list late in the term: the tricky spots, stated exactly
+
+Near a concert, a review pass covers only what is likely to go wrong, not whole songs: the hardest 4-bar stretches per
+part (the planner's `rhythm_score + pitch_score`, top 10% across the term's songs), the almost-repeats at the bar that
+changes, odd-length bars and tempo or feel changes, and the director's own flags. Leave out block-chord letters, exact
+repeats, easy entries and endings. Say exactly what changes in each spot ("basses 69: 'town' stops at the barline; in 53
+it was held a semibreve into 54"), never "it's a bit different". Choristers want the exact answer even where pop rhythms
+fall between the notation's cracks; "sing what you like, it won't matter" upsets them. Label each spot with its words so
+singers can find it without counting bars.
+
 ### 11.3 Not done yet
 
 - A part that divides on its staff (Alto 1 and Alto 2 on one alto staff, for a few bars) is planned as one part: the plan
