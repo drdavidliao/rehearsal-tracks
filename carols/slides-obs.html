@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- The carol slides for OBS, opened as a local file so that it's there even while Carol Slides isn't. It asks on each
+     port the server may have taken (serve.py: 41937, 52613, 36281) every half second, takes only an answer that is the
+     carol slides', and loads the slides afresh whenever the server restarts. Add it in OBS as a Browser Source the size
+     of the canvas, as a file address: file:///path/to/rehearsal-tracks/carols/slides-obs.html -->
+<html><head><meta charset="utf-8"><title>Carol slides (OBS)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+</style></head>
+<body>
+<iframe id="f" allowtransparency="true"></iframe>
+<script>
+const opts = new URLSearchParams(location.search || location.hash.slice(1));
+const PORTS = parseInt(opts.get('port')) ? [parseInt(opts.get('port'))] : [41937, 52613, 36281];
+const frame = document.getElementById('f');
+let run = null, at = null;
+async function ask(port) {
+  const stop = new AbortController(), late = setTimeout(() => stop.abort(), 2000);
+  try {
+    const s = await (await fetch(`http://127.0.0.1:${port}/state`, { cache: 'no-store', signal: stop.signal })).json();
+    return s.server === 'carol-slides' ? String(s.started) : null;
+  } catch (e) { return null; } finally { clearTimeout(late); }
+}
+async function probe() {
+  let port = at, id = at && await ask(at);
+  if (!id) {
+    const ids = await Promise.all(PORTS.map(ask));
+    const i = ids.findIndex(x => x);
+    if (i >= 0) { port = PORTS[i]; id = ids[i]; }
+  }
+  if (id && (id !== run || port !== at)) { run = id; at = port; frame.src = `http://127.0.0.1:${port}/?v=${Date.now()}`; }
+  if (!id && run) { run = null; at = null; frame.src = 'about:blank'; }
+  setTimeout(probe, 500);
+}
+probe();
+</script>
+</body></html>

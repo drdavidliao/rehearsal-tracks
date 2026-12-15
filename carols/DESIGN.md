@@ -1,0 +1,192 @@
+# Carol slides: design and walkthrough (draft, not yet agreed)
+
+Score slides for singing carols over a video call, with someone playing the chords live. The pianist turns the slides; the
+singer reads them in the pianist's video, which OBS makes from the camera with the slides over it, the same way the
+rehearsal player's chyron goes out. Nobody handles paper or hunts for a page.
+
+## What is made
+
+For each carol in the set:
+
+1. **MusicXML**: every staff, every verse, read from the engraving the singer already knows (a free hymnal-style
+   carol book), through SKILL.md step 2 for a vector PDF or step 1 for a scan, and checked by step 5.
+2. **Chords**: worked out from the four-part harmony, one symbol each time the harmony changes and at least one per bar,
+   triads and sevenths, a slash bass only where the bass is not the root on a strong beat. Each span's chord must account for
+   every strong-beat note sounding in it; any span where it doesn't is listed for review as a scan crop above the render.
+3. **Systems**: the song unrolled in singing order (verse 1, refrain, verse 2, refrain, ...), each system one phrase, ending
+   where a line of text ends (punctuation at a long note or rest), never inside a word. Each system carries one verse's
+   words only.
+4. **Renders**: each system drawn by Verovio to SVG at one fixed size, in dark and light colours, and each line's
+   first bar drawn again on its own, without clef or time signature, as the courtesy bar any other line can end with.
+   Checks on every build: the system with the widest courtesy bar it can be given fits 690 px wide at a 720 px picture (staff space 9 px; 16 px at 1280), no two lyric syllables collide
+   (`lyric_collisions.py`), no chord symbol collides with another or with a note, and every bar of the MusicXML appears in
+   the unrolled systems as often as the song is sung, and a courtesy bar's staff lines lie on its system's to within
+   half a pixel.
+
+Colours: dark is the player's dark score (`player/dark_score.py`): notes, stems, beams, flags, dots and accidentals the
+golden white `NOTE`, staff lines, barlines, clefs and words the blue-grey `OTHER`, on its `BACKGROUND`. Lyrics are near white for
+contrast. Chord symbols are the chyron's accent amber in DIN Condensed. Light is black notes and dark grey staff on white,
+chords a dark amber.
+
+## Songs are data, never code
+
+Everything about a song lives in its own folder; the code knows nothing about any song.
+
+- **A song folder** (any folder with a `carol.json`): the MusicXML, and `carol.json` with what the MusicXML can't say,
+  written by the build and edited by hand where a decision was made: title, the source PDF and its pages with their MD5,
+  the singing order (`["1", "R", "2", "R", "3", "R"]`), any line break the automatic phrasing got wrong (`"breaks": [4, 8, 13]`),
+  any chord changed after review, and the suggested intro. The rendered systems go in the folder's `_build/`, made again
+  from those two files whenever either changes.
+- **A set** is a folder holding `set.txt`: one song folder per line, in order, paths relative to the set. Adding a song is
+  adding a line (or dragging the folder into the control window's list); removing it is deleting the line. The control
+  window edits `set.txt` the same way: + (pick a song folder), −, drag to reorder.
+- **A new song**: `python3 carols/build.py SONG-FOLDER` reads the MusicXML, writes `carol.json` with its guesses, renders, and
+  runs the checks. A failing check names the song and the bar, and it's fixed in that song's `carol.json`, never in code.
+- **The rule as a check**: `carols/check_generic.py` fails if any title, lyric line or bar number from the songs in a set
+  appears in the code, so a song-specific patch can't slip in.
+
+Song data stays out of the repository, which is public: the sets and songs live outside it (with the other song
+folders), and the repository holds only code and a made-up example song for its tests.
+
+## The windows
+
+One Mac app, `Carol Slides`, opens a set folder; it serves the slides and is the control window, so they start and stop
+together. The build (`carols/build.py`) is Python and runs before the call, never during it.
+
+- **The slides** (`carols/slides-obs.html`, an OBS Browser Source the size of the canvas, opened as a file like
+  `player/chyron-obs.html`, asking the app every half second and loading afresh when it restarts): a panel taking the
+  left 82% of the picture, the camera showing to its right. It shows **two systems**, each one phrase. The tag at top left,
+  in the chyron's broadcast style, gives the song's name only. Each system carries its place at its left margin, small and
+  in the accent: `1`, `2`, `3` for a verse, `Ref.` for the refrain. When the app isn't running the source shows nothing and
+  the camera is the whole picture. It goes out by OBS Virtual Camera, chosen as the camera in the call app, as for the
+  choir rehearsals.
+- **The control window** floats over the call app.
+  - **The two systems** are drawn as the slides draw them, each labelled beside it (`Top: Verse 2, line 3 · bars 9–12`,
+    `Bottom: Verse 2, line 4 · bars 13–16`), and the line a press would bring is greyed under them.
+  - **The Next button** is large and always says what it will do: `Next line`, `End song`, `Clear`, `Start: Second
+    Carol`. **◀ Back** undoes the last press.
+  - **Two-way switches** show both settings with the current one lit: `Dark | Light`, `Tune | Melody + root`,
+    `Words | Game`. **Blank** goes with them.
+- **Keys.** A click on any button works without taking the keyboard from the call app. The only keys that reach the
+  app from anywhere are **Page Down** (Next) and **Page Up** (Back), fn+↓ and fn+↑ on a laptop keyboard, which nobody types in
+  a chat; another pair can be chosen in the app's settings. Every other key (Space for Next, ← →, `d`, `p`, `b`, ⌘Z, the Find box) works only after a click on the control
+  window's frame or Find box makes it the key window. A border round the window shows when it is, `Keys here` in it;
+  a click back in the call app returns the keyboard there.
+- **What it can't see**: whether OBS is actually sending the slides. The pianist's check is the call app's own picture of
+  their video (mirrored there, so the words read backwards; the singer's copy reads the right way).
+
+## How a press turns
+
+The singer reads two lines, as on a page, always top then bottom. Once he's into the bottom line, a press slides it up to
+the top (0.4 s, the chyron's easing) and the next line comes in under it, so the line he is singing moves up under his
+eyes at each press and he follows it. A press can land any time in the bottom line, which gives a whole phrase of slack. A
+carol's line usually ends on a long note, which is a good moment for a hand to leave the piano for the Mac's keyboard.
+
+**A courtesy bar.** The bottom line ends with a copy of the first bar of the line the next press brings, after a gap and
+a dashed barline, drawn at the same size and dimmed to half strength, with its words (and its place number, at a verse or
+refrain change). So when the singer reaches the end of the bottom line before the press, he can sing on into the next bar
+from the screen. When the press comes, the line slides up without its courtesy bar (the real one is now under it) and the
+new bottom line brings its own. The last line of a song has none. A queued jump changes the courtesy bar to the first bar
+of the line it will bring, so the pianist and the singer both see where it goes. In Game, its words are hidden like the rest.
+
+## Walkthrough
+
+**Before the first call: a readability test.** The app shows one carol's first two lines through OBS and the call in
+three looks: Tune in dark, Tune in light, Melody + root in dark. The singer says which he can read, at the size his screen
+shows the pianist's video. This settles the staff size and the panel's share of the picture before 22 carols are made.
+
+**Before each call.** The pianist opens the set folder in Carol Slides. It opens at the top of the set, between songs,
+with Words on (whatever was left on last time): the window lists the songs from the folder's `set.txt` under its name
+and count (`Christmas · 22 songs`), and Next says `Start: First Carol`. OBS shows the camera with a
+small tag at bottom left: `UP NEXT · FIRST CAROL`. They chat. A song can be started elsewhere in the
+set with a double-click in the list.
+
+**Starting a song.** Next (`Start: …`) plays the NEXT SONG sweep from the chyron for about 2 s, then the panel shows the
+title and the first two lines, the top one marked `1`. The control window gives the pianist an introduction
+(`Intro: bars 13–16, end of the verse`); the singer hears it as the cue, with the first line already in front of him.
+
+**Singing.** The singer sings the top line and on into the bottom one; somewhere in the bottom line the pianist presses
+Next (`Next line`). Verse changes show at the margin (`1` becomes `2`), and the refrain's lines are marked `Ref.`. Verses
+and the refrain are written out in singing order, one verse's words under each line, so nothing sends him back.
+
+**The end of the song.** When the last line is on the panel, Next says `End song`. Pressed anywhere in the last line,
+it changes nothing the singer reads: the last two lines stay, with the final barline, and the tag `UP NEXT · SECOND CAROL` appears at bottom left. Next now says `Clear`; that press empties the panel to the camera, and Next says
+`Start: Second Carol`. So no press of the pianist's habit takes a line away while it's being sung. Back steps
+through these the other way, up to starting the next song; once that has started, ⌘Z returns to the song before.
+
+**Jumping.** "Just verses 1 and 3": the buttons over the song (`1 Ref. 2 Ref. 3 Ref.`) choose the line the next press
+brings. Clicking `3` in the refrain after verse 1 greys verse 3's first line in as the next, and Next shows `Next line:
+Verse 3`; the press then lands with the usual phrase of slack. A double-click jumps at once, both lines. "From
+'Gloria'": the Find box lists lines starting with the words typed, verse by verse; Return makes the first one next, ⇧Return
+jumps to it at once. ⌘Z goes back to where the slides were before any jump.
+
+**Changing the look.** `Dark | Light` swaps the colours at once, for every song, and is remembered. `Tune | Melody + root`
+redraws the same lines with the tune alone, or with the root of each chord under it on the same staff (stems down, as long
+as the chord lasts, struck again at each barline, at least a third under the tune); the words still go under the staff. The lines stay one phrase each, so where they are doesn't change.
+
+**Guess the carol.** `Words | Game` switched to Game makes every song a guessing round until it's switched back. Each
+song then starts with the newsflash slamming in `GUESS THE TUNE` where its name would be, and the tag reads `GUESS THE
+TUNE`; the words and the title are hidden, and between songs the tag reads `UP NEXT · GUESS THE TUNE`. The tune, the
+chords and the place numbers stay. Use it with Tune, since the lower parts give little away. The
+control window still shows the pianist the title. **Reveal** (shown only in Game) slams the title in, as for a new song,
+and brings the words back for this song; the next song is a guessing round again.
+
+## Slips
+
+- **Pressed too early** (still in the top line): the line he's singing slides away. He
+  sees it go. Back (Page Up, or the button) restores it at once, and the control window shows the pianist the same.
+- **Pressed twice**: two lines change; Back once.
+- **Not pressed**: at the end of the bottom line he sings on into the courtesy bar; past that there's nothing. He stops
+  or calls out; one press shows the line.
+- **A stray click on the song list**: a single click only selects; a song starts by double-click or Next. ⌘Z returns.
+- **A jump clicked at the wrong moment**: a single click only chooses the next line, which appears at the next press,
+  so it can't take away the line being sung.
+- **Typing in the call's chat**: only Page Down and Page Up reach the app, so nothing else turns.
+- **Wanting to stop mid-song**: Blank empties the panel to the camera, and Next says `Back to Verse 2, line 3`; Blank
+  again, or Next, brings back the same two lines. UP NEXT isn't shown while Blank, as the song isn't over.
+- **The pianist is lost**: the control window labels the two lines the singer sees.
+- **The app quits or crashes**: the slides empty to the camera. Reopened within 10 minutes it comes back on the same song,
+  line, Blank and Game; later, it opens at the top of the set as on a new call.
+- **The hot keys can't be registered** (another app has them): the control window says so in red under Next, and its
+  buttons still work.
+
+## Assumptions only data settles
+
+- That notation is readable in the singer's view of a 720p call picture: the readability test, before anything else.
+- That the hot keys need no Accessibility permission on this Mac (registered hot keys shouldn't, an event tap would):
+  tried in the first build.
+- That a floating window's buttons can take clicks without taking the keyboard from the call app: tried in the first build.
+- That every carol's lines break at text-line ends into systems of four bars or so that fit 690 px with a courtesy bar: the fit check
+  prints any that don't, for a decision in that song's `carol.json`.
+
+## Not decided
+
+- Transposition, and a capo note for a guitar.
+- Which side the camera shows on, and how much of it.
+
+## As built (2026-12-14)
+
+- **Views**: the four-part hymnal is shown as two parts, the tune and the chords' roots (decided in review); Sop + Alto and
+  All four were dropped.
+- **Lines** are packed by least cost over the whole song (`build.py pack`): every line must fit the panel in every view
+  and verse with the courtesy bar the song as sung puts after it; among those, fewest lines, ending at punctuation in most
+  verses or a rest, then at a long note ending a word. A courtesy bar brought by a jump that doesn't fit the room the line
+  leaves is clipped with a fade.
+- **The panel** spans the whole picture (decided in review: a strip of camera at the side wasted space); its background lets
+  the camera through (`set.json` `opacity`, default 0.62), the music has a soft dark edge to hold against it, and the two
+  lines sit in the middle of the height under the tag.
+- **Size**: build.py checks the lines at the set's staff space (`set.json` `space`, default 9.2 px of a 720-px picture);
+  the page then draws each song as large as its widest line and two slots allow, never smaller.
+- **The app** is a Swift window (`app/`) that runs `serve.py` and shows `control.html`; the state machine is in
+  `control.html`, which posts the state; `slides.html` draws it; OBS loads `slides-obs.html`, which finds the server on
+  41937, 52613 or 36281.
+- **Not yet tried by hand**: that clicks in the floating window leave the keyboard with the call app, and that Page Down /
+  Page Up reach the app from any app (both are in "Assumptions only data settles").
+- **The courtesy bar** moved to a third row of its own under the two lines, where the next line's first bar will be
+  (decided in review), so each line has the full width for its own bars. `max_bars` in `set.json` caps a line (4 for the
+  Christmas set); staff lines and barlines are drawn a touch heavier than Verovio's defaults.
+- **Pages reload themselves** when `slides.html` or `control.html` changes (`/state` carries `pages`), and re-read a song
+  when it's rebuilt (`built`), keeping the singer on the same verse and bars.
+- **Bar numbers** on every bar, small and above the barline, with the chord symbols lifted a row above them; a verse's
+  number sits just before its first word, on the line that starts the verse (decided in review: bars are how they say
+  where). All the ink shares one drop shadow, a tight halo and a wider soft one, for the camera showing through.

@@ -1,0 +1,335 @@
+<!doctype html>
+<!-- Carol slides: the control page, in the Carol Slides app's floating window (or any browser, with serve.py). It holds
+     the state the slides draw and posts it to /state on every change. DESIGN.md's walkthrough is what it does; the app
+     calls press(name) for its hot keys and keyed(true|false) when the window takes or gives up the keyboard.
+     Nothing here knows any carol. -->
+<html><head><meta charset="utf-8"><title>Carol Slides</title>
+<style>
+  :root { --accent: #f2b544; --bg: #15171c; --panel: #1f232b; --line: #2e3440; --text: #e8e8ea; --dim: #9aa3b2; --red: #e5484d; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px -apple-system, "Avenir Next", sans-serif;
+               user-select: none; -webkit-user-select: none; }
+  body { padding: 10px; border: 2px solid transparent; min-height: 100vh; }
+  body.keyed { border-color: var(--accent); }
+  #keyed { display: none; color: var(--accent); font-weight: 700; font-size: 11px; letter-spacing: .1em; float: right; }
+  body.keyed #keyed { display: block; }
+  h1 { font: 700 12px "Avenir Next Condensed", sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--dim);
+       margin: 0 0 6px; }
+  .preview { position: relative; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); background: #556; }
+  .preview iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
+  .where { margin: 6px 0; line-height: 1.45; color: var(--dim); font-variant-numeric: tabular-nums; min-height: 3.6em; }
+  .where b { color: var(--text); font-weight: 600; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+           padding: 6px 10px; cursor: pointer; }
+  button:active { filter: brightness(1.3); }
+  button:disabled { opacity: .4; cursor: default; }
+  .row { display: flex; gap: 6px; align-items: stretch; margin: 6px 0; flex-wrap: wrap; }
+  #next { flex: 1; font-size: 18px; font-weight: 700; padding: 12px; background: var(--accent); color: #16130b; border: 0;
+          white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #back { font-size: 15px; }
+  #hotkeys { color: var(--red); font-size: 12px; display: none; margin: 2px 0 6px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; background: transparent; color: var(--dim); padding: 5px 9px; }
+  .seg button.on { background: var(--accent); color: #16130b; font-weight: 700; }
+  #blank.on { background: var(--red); border-color: var(--red); }
+  #sections button { min-width: 34px; }
+  #sections button.queued { outline: 2px solid var(--accent); }
+  #sections button.here { background: #3a4150; }
+  #find { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+          font: inherit; user-select: text; -webkit-user-select: text; }
+  #found { max-height: 90px; overflow: auto; }
+  #found div { padding: 2px 6px; cursor: pointer; color: var(--dim); }
+  #found div.first { color: var(--text); }
+  #found div:hover { background: var(--panel); }
+  #list { border: 1px solid var(--line); border-radius: 6px; max-height: 220px; overflow: auto; }
+  #list div { padding: 4px 8px; display: flex; gap: 8px; cursor: default; }
+  #list div.sel { background: #2b3242; }
+  #list div.open { font-weight: 700; color: var(--accent); }
+  #list div.bad { color: var(--dim); font-style: italic; }
+  #list .n { color: var(--dim); width: 1.6em; text-align: right; font-variant-numeric: tabular-nums; }
+  .small button { padding: 3px 8px; }
+</style></head>
+<body>
+<span id="keyed">KEYS HERE</span><h1 id="setname">Carol slides</h1>
+<div class="preview"><iframe src="/?preview=1"></iframe></div>
+<div class="where" id="where"></div>
+<div class="row"><button id="back" title="Back (Page Up, ←)">◀ Back</button><button id="next" title="Next (Page Down, Space, →)">Next</button></div>
+<div id="hotkeys">Page Down / Page Up aren't free: another app has them. These buttons still work.</div>
+<div class="row">
+  <button id="blank" title="b">Blank</button>
+  <span class="seg" id="theme"><button data-v="dark">Dark</button><button data-v="light">Light</button></span>
+  <span class="seg" id="view"><button data-v="tune">Tune</button><button data-v="root">Melody + root</button></span>
+  <span class="seg" id="mode"><button data-v="words">Words</button><button data-v="game">Game</button></span>
+  <button id="reveal" title="r">Reveal</button>
+</div>
+<div class="row" id="sections"></div>
+<input id="find" placeholder="Find words: Return makes the first next, ⇧Return goes there now" autocomplete="off">
+<div id="found"></div>
+<h1 style="margin-top:10px">Set</h1>
+<div id="list"></div>
+<div class="row small"><button id="add">+</button><button id="remove">−</button><button id="up">▲</button><button id="down">▼</button></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let set = { songs: [] }, S = {}, sd = null, sel = null;
+const history = [], undo = [];          // Back steps; ⌘Z returns from a jump or a song change
+const DISPLAY = ['song', 'phase', 'top', 'bottom', 'after', 'queued', 'blank', 'upnext', 'revealed'];
+
+async function getJSON(u, opt) { return (await fetch(u, Object.assign({ cache: 'no-store' }, opt || {}))).json(); }
+const slidesCache = {};
+async function slides(i) {
+  if (i == null) return null;
+  const f = set.songs[i] && set.songs[i].folder;
+  if (!f || !set.songs[i].ok) return null;
+  const k = f + '@' + set.songs[i].built;            // a rebuilt song is read afresh
+  if (!slidesCache[k]) slidesCache[k] = await getJSON(`/song/${i}/slides.json`);
+  return slidesCache[k];
+}
+
+function snapshot() { const o = {}; DISPLAY.forEach(k => o[k] = S[k]); return JSON.parse(JSON.stringify(o)); }
+function restore(o) { Object.assign(S, o); }
+function firstSong(from) { for (let i = from; i < set.songs.length; i++) if (set.songs[i].ok) return i; return null; }
+
+async function post() {
+  S.built = S.song != null && set.songs[S.song] ? set.songs[S.song].built : null;   // the slides page reads the song afresh when this changes
+  await fetch('/state', { method: 'POST', body: JSON.stringify(S) });
+  sd = await slides(S.song);
+  show();
+}
+
+/* ---- the moves ---- */
+function lineAfter(i) { return sd && i + 1 < sd.lines.length ? i + 1 : null; }
+
+async function start(i) {
+  if (i == null) return;
+  undo.push(snapshot());
+  history.length = 0;
+  S.song = i; sd = await slides(i);
+  S.phase = 'song'; S.top = 0; S.bottom = lineAfter(0); S.after = S.bottom == null ? null : lineAfter(S.bottom);
+  S.queued = false; S.blank = false; S.revealed = false;
+  S.upnext = firstSong(i + 1);
+  S.flash = { id: Date.now(), kicker: 'Next song', text: S.game ? 'Guess the tune' : sd.title };
+  await post();
+}
+
+async function next() {
+  if (S.blank) { history.push(snapshot()); S.blank = false; return post(); }
+  if (S.phase === 'between' || !S.phase) return start(S.upnext);
+  history.push(snapshot());
+  if (S.phase === 'song') {
+    if (S.after == null) S.phase = 'ended';
+    else { S.top = S.bottom; S.bottom = S.after; S.after = lineAfter(S.bottom); S.queued = false; }
+  } else if (S.phase === 'ended') S.phase = 'between';
+  await post();
+}
+
+async function back() {
+  if (!history.length) return;
+  restore(history.pop());
+  await post();
+}
+
+async function jump(i, now) {
+  if (S.phase !== 'song' || i == null) return;
+  if (now) {
+    undo.push(snapshot()); history.length = 0;
+    S.top = i; S.bottom = lineAfter(i); S.after = S.bottom == null ? null : lineAfter(S.bottom); S.queued = false;
+  } else {
+    history.push(snapshot());
+    S.after = i; S.queued = true;
+  }
+  await post();
+}
+
+async function undoJump() { if (undo.length) { restore(undo.pop()); history.length = 0; await post(); } }
+async function toggle(k, v) { S[k] = v; await post(); }
+async function blank() { history.push(snapshot()); S.blank = !S.blank; await post(); }
+async function reveal() {
+  if (!S.game || S.phase !== 'song' || S.revealed) return;
+  S.revealed = true;
+  S.flash = { id: Date.now(), kicker: 'The tune is', text: sd.title };
+  await post();
+}
+
+/* ---- what the window says ---- */
+function sectionName(v) { return v === 'R' ? 'Refrain' : `Verse ${v}`; }
+function where(i) {
+  return `${sectionName(sd.lines[i].verse)}, line ${i - sectionStart(i) + 1}`;
+}
+function sectionStart(i) {
+  let k = i;
+  while (k > 0 && sd.lines[k - 1].verse === sd.lines[i].verse && !isStartOfSection(k)) k--;
+  return k;
+}
+function isStartOfSection(k) { return k === 0 || sd.lines[k - 1].verse !== sd.lines[k].verse; }
+function bars(i) { const b = sd.lines[i].bars; return b.length > 1 ? `bars ${b[0]}–${b[b.length - 1]}` : `bar ${b[0]}`; }
+
+function show() {
+  $('setname').textContent = `${set.name} · ${set.songs.length} songs`;
+  const nx = $('next');
+  let label = 'Next';
+  if (S.blank) label = sd ? `Back to ${where(S.top)}` : 'Show';
+  else if (S.phase === 'song') label = S.after == null ? 'End song' : S.queued ? `Next line: ${where(S.after)}` : 'Next line';
+  else if (S.phase === 'ended') label = 'Clear';
+  else label = S.upnext != null ? `Start: ${set.songs[S.upnext].title}` : 'End of set';
+  nx.textContent = label;
+  nx.disabled = !S.blank && (S.phase === 'between' || !S.phase) && S.upnext == null;
+  $('back').disabled = !history.length;
+  $('blank').classList.toggle('on', !!S.blank);
+  for (const [id, val] of [['theme', S.light ? 'light' : 'dark'], ['view', S.view || 'tune'], ['mode', S.game ? 'game' : 'words']])
+    $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === val));
+  $('reveal').style.display = S.game ? '' : 'none';
+  $('reveal').disabled = S.revealed || S.phase !== 'song';
+  // where: the two lines the singer sees
+  const w = [];
+  if (sd && (S.phase === 'song' || S.phase === 'ended')) {
+    w.push(`<b>${sd.title}</b> · Key ${sd.key} · ${sd.meter} · Intro: ${sd.intro.bars[0]}–${sd.intro.bars[1]}${sd.intro.what ? ', ' + sd.intro.what : ''}`);
+    w.push(`Top: <b>${where(S.top)}</b> · ${bars(S.top)}`);
+    if (S.bottom != null) w.push(`Bottom: <b>${where(S.bottom)}</b> · ${bars(S.bottom)}`);
+    if (S.phase === 'ended') w.push(S.upnext != null ? 'Song over: UP NEXT is showing' : 'Song over: the last of the set');
+    if (S.blank) w.push('<b style="color:var(--red)">Blank: the singer sees the camera</b>');
+  } else w.push(S.blank ? 'Blank' : S.upnext != null ? 'Between songs: UP NEXT is showing' : 'The end of the set: the singer sees the camera');
+  $('where').innerHTML = w.join('<br>');
+  // the sections of the open song: click to make its first line next, double-click to go there now
+  const secs = $('sections'); secs.textContent = '';
+  if (sd && S.phase === 'song') sd.lines.forEach((l, i) => {
+    if (!isStartOfSection(i)) return;
+    const b = document.createElement('button');
+    b.textContent = l.verse === 'R' ? 'Ref.' : l.verse;
+    b.title = `${sectionName(l.verse)}: click to make it next, double-click to go now`;
+    if (S.queued && S.after === i) b.classList.add('queued');
+    if (sectionStart(S.top) === i) b.classList.add('here');
+    b.onclick = () => jump(i, false);
+    b.ondblclick = () => jump(i, true);
+    secs.appendChild(b);
+  });
+  // the set
+  const list = $('list'); list.textContent = '';
+  set.songs.forEach((s, i) => {
+    const d = document.createElement('div');
+    d.innerHTML = `<span class="n">${i + 1}</span><span>${s.title}${s.ok ? '' : ' (' + s.why + ')'}</span>`;
+    if (i === sel) d.classList.add('sel');
+    if (i === S.song && S.phase !== 'between') d.classList.add('open');
+    if (!s.ok) d.classList.add('bad');
+    d.onclick = () => { sel = i; show(); };
+    d.ondblclick = () => s.ok && start(i);
+    list.appendChild(d);
+  });
+  findNow();
+}
+
+/* ---- find ---- */
+function findNow() {
+  const t = $('find').value.trim().toLowerCase(), out = $('found');
+  out.textContent = '';
+  if (!t || !sd) return [];
+  const hits = sd.lines.map((l, i) => [l, i]).filter(([l]) => l.text.toLowerCase().replace(/[^a-z' ]/g, '').includes(t.replace(/[^a-z' ]/g, '')));
+  hits.slice(0, 8).forEach(([l, i], k) => {
+    const d = document.createElement('div');
+    d.textContent = `${where(i)}: ${l.text}`;
+    if (!k) d.className = 'first';
+    d.onclick = () => jump(i, false);
+    d.ondblclick = () => jump(i, true);
+    out.appendChild(d);
+  });
+  return hits.map(h => h[1]);
+}
+$('find').addEventListener('input', findNow);
+$('find').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { const h = findNow(); if (h.length) jump(h[0], e.shiftKey); e.preventDefault(); }
+  if (e.key === 'Escape') { $('find').value = ''; findNow(); $('find').blur(); }
+  e.stopPropagation();
+});
+$('find').addEventListener('focus', () => window.webkit && webkit.messageHandlers.app && webkit.messageHandlers.app.postMessage('wantKeys'));
+
+/* ---- the set: order, add, take out ---- */
+async function saveSet(folders, keep) {
+  const open = S.song != null && set.songs[S.song] ? set.songs[S.song].folder : null;
+  const nxt = S.upnext != null && set.songs[S.upnext] ? set.songs[S.upnext].folder : null;
+  set = await getJSON('/set', { method: 'POST', body: JSON.stringify({ songs: folders }) });
+  const at = f => { const i = set.songs.findIndex(s => s.folder === f); return i < 0 ? null : i; };
+  if (open) S.song = at(open);
+  S.upnext = nxt ? at(nxt) : firstSong(S.song == null ? 0 : S.song + 1);
+  sel = keep;
+  await post();
+}
+const folders = () => set.songs.map(s => s.folder);
+$('remove').onclick = () => { if (sel == null) return; const f = folders(); f.splice(sel, 1); saveSet(f, null); };
+$('up').onclick = () => { if (!sel) return; const f = folders(); [f[sel - 1], f[sel]] = [f[sel], f[sel - 1]]; saveSet(f, sel - 1); };
+$('down').onclick = () => { if (sel == null || sel >= set.songs.length - 1) return; const f = folders(); [f[sel + 1], f[sel]] = [f[sel], f[sel + 1]]; saveSet(f, sel + 1); };
+$('add').onclick = async () => {
+  const all = await getJSON('/folders', { method: 'POST', body: '{}' });
+  const name = prompt('Add which song folder?\n\n' + all.join('\n'));
+  if (!name || !all.includes(name.trim())) return;
+  const f = folders(); f.splice(sel == null ? f.length : sel + 1, 0, name.trim()); saveSet(f, sel == null ? f.length - 1 : sel + 1);
+};
+
+/* ---- buttons and keys ---- */
+$('next').onclick = next; $('back').onclick = back; $('blank').onclick = blank; $('reveal').onclick = reveal;
+$('theme').onclick = e => e.target.dataset.v && toggle('light', e.target.dataset.v === 'light');
+$('view').onclick = e => e.target.dataset.v && toggle('view', e.target.dataset.v);
+$('mode').onclick = e => e.target.dataset.v && toggle('game', e.target.dataset.v === 'game');
+// no right-click menu anywhere in the window (the app removes it too)
+document.addEventListener('contextmenu', e => e.preventDefault());
+// buttons never keep the keyboard, so Space is always Next
+document.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', e => e.preventDefault()));
+document.addEventListener('keydown', e => {
+  if (e.metaKey && e.key === 'z') { undoJump(); e.preventDefault(); return; }
+  if (e.metaKey || e.ctrlKey) return;
+  const k = e.key;
+  if (k === ' ' || k === 'ArrowRight' || k === 'PageDown') next();
+  else if (k === 'ArrowLeft' || k === 'PageUp') back();
+  else if (k === 'b') blank();
+  else if (k === 'd') toggle('light', !S.light);
+  else if (k === 'p') toggle('view', (S.view || 'tune') === 'tune' ? 'root' : 'tune');
+  else if (k === 'g') toggle('game', !S.game);
+  else if (k === 'r') reveal();
+  else if (k === 'f') { $('find').focus(); }
+  else return;
+  e.preventDefault();
+});
+// the app's hot keys and focus
+window.press = name => ({ next, back })[name]();
+window.keyed = on => document.body.classList.toggle('keyed', !!on);
+window.hotkeys = ok => { $('hotkeys').style.display = ok ? 'none' : 'block'; };
+
+/* a song rebuilt while the set is open: its lines may have changed, so the singer's place is kept by its bars and verse */
+let pagesSeen;
+async function watchBuilds() {
+  try {
+    const pages = (await getJSON('/state')).pages;       // a newer control.html: load it
+    if (pagesSeen === undefined) pagesSeen = pages; else if (pages !== pagesSeen) { location.reload(); return; }
+    const fresh = await getJSON('/set');
+    const was = S.song != null && set.songs[S.song] ? set.songs[S.song].built : null;
+    const now = S.song != null && fresh.songs[S.song] ? fresh.songs[S.song].built : null;
+    const old = sd;
+    set = fresh;
+    if (was !== now && old && S.phase === 'song') {
+      sd = await slides(S.song);
+      const place = i => i == null || !old.lines[i] ? null : [old.lines[i].verse, old.lines[i].bars[0]];
+      const find = p => {
+        if (!p) return null;
+        const k = sd.lines.findIndex(l => l.verse === p[0] && l.bars.includes(p[1]));
+        return k < 0 ? null : k;
+      };
+      S.top = find(place(S.top)) ?? 0;
+      S.bottom = lineAfter(S.top); S.after = S.bottom == null ? null : lineAfter(S.bottom); S.queued = false;
+      history.length = 0;
+      await post();
+    } else if (was !== now) await post();
+    else show();
+  } catch (e) {}
+  setTimeout(watchBuilds, 2000);
+}
+
+(async () => {
+  set = await getJSON('/set');
+  setTimeout(watchBuilds, 2000);
+  S = await getJSON('/state');
+  if (!S.phase) {        // a new session: the top of the set, words on
+    S = { phase: 'between', song: null, upnext: firstSong(0), view: S.view || 'tune', light: !!S.light, game: false, blank: false };
+    await post();
+  } else { sd = await slides(S.song); await post(); }      // posted at once, so the state names the build it was made on
+})();
+</script>
+</body></html>
