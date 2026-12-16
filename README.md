@@ -84,6 +84,12 @@ MusicXML and write something like:
 Make the attached MusicXML compatible with Cantai.
 ```
 
+**Divided parts become separate parts.** A Cantai voice sings one note at a time, so
+wherever a part divides (two notes on one stem, or two voices on one staff) the Cantai file
+gives each singer a part of their own, carrying the whole line: `Tenor 2a` and `Tenor 2b`,
+`Baritone a` and `Baritone b`. Give each new staff a Cantai voice in Sibelius before
+rendering. Without this, Cantai sings only the top note and the lower singers have no track.
+
 **This file is for learning tracks only. Never print from it.** You always get the
 faithful file as well.
 

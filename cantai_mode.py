@@ -2,8 +2,20 @@
 """Post-process a finished, print-faithful MusicXML so Cantai (Sibelius's AI singer) sings every note.
 
     python3 cantai_mode.py in.musicxml out.musicxml [--parts P3,P4,...] [--keep-dotted-ties] [--untie-all]
+                           [--keep-divisi]
 
-What it changes (vocal parts only, one voice per part assumed):
+What it changes (vocal parts only):
+  * Divisi first. Cantai sings ONE note per staff at a time: given a chord it sang only the top note, given a
+    second voice only voice 1, and the lower notes were in no stem. So a vocal part with a chord or a second
+    sounding voice in any bar becomes two (or more) parts, "Tenor 2" -> "Tenor 2a", "Tenor 2b"; "Baritone" ->
+    "Baritone a", "Baritone b" (the names rehearsal_mix.py files as "(Tenor 2) a"). Each new part carries the
+    whole line: outside the divided bars it is the old part, note for note. In a chord, part a takes the
+    highest pitch, b the next, and so on (a part beyond the chord's size takes its lowest note); the note keeps
+    the chord's words, beams, slurs, tuplets and articulations and takes its own pitch's accidental and ties.
+    Where the staff has two voices, a takes voice 1, b voice 2 (as voice 1), and a voice with no words of its
+    own borrows the other voice's syllable at the same moment (never on a tie continuation or inside a melisma). Ties that no longer join the same pitch are
+    removed. A bar with chords inside a second voice, or a voice that does not fill the bar, stops the script
+    (split it by hand). --keep-divisi turns this off.
   * Inside every melisma that contains a tie, each note that starts a sound gets a piece of the
     syllable: onset+vowel on the syllable note, the bare vowel on intermediate notes, vowel+coda on
     the last.  "gleams" over E♭-(E♭)-(E♭)-D-B♭-C-(C)-D becomes  glea / ea / ea / ea / eams.
@@ -69,6 +81,148 @@ def untie(prev, cur):
             if t.get('type') == 'stop': nots.remove(t)
         if len(nots) == 0: cur.remove(nots)
 
+STEPS = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
+def midi(n):
+    p = n.find('pitch')
+    if p is None: return None
+    return 12 * (int(p.findtext('octave')) + 1) + STEPS[p.findtext('step')] + int(float(p.findtext('alter') or 0))
+
+def sounding_voices(m):
+    return sorted({n.findtext('voice') or '1' for n in m.findall('note') if not is_rest(n)}, key=int)
+
+def chords_by_voice(m):
+    """{voice: [[note, chord member, ...], ...]} in order, rests as one-note groups"""
+    out = {}
+    for n in m.findall('note'):
+        v = n.findtext('voice') or '1'
+        if n.find('chord') is not None and out.get(v): out[v][-1].append(n)
+        else: out.setdefault(v, []).append([n])
+    return out
+
+def divisi_width(m):
+    """how many singers the bar needs: the widest chord, or the number of sounding voices"""
+    g = chords_by_voice(m)
+    widest = max((len(c) for cs in g.values() for c in cs), default=1)
+    voices = sounding_voices(m)
+    if len(voices) > 1 and widest > 1:
+        raise SystemExit(f"bar {m.get('number')}: chords and a second voice in the same bar; split it by hand")
+    return max(widest, len(voices))
+
+def take_pitch(first, keeper):
+    """the chord's first note (words, beams, notations) gets keeper's pitch, accidental and ties"""
+    if keeper is first: return
+    kids = list(first)
+    first[kids.index(first.find('pitch'))] = copy.deepcopy(keeper.find('pitch'))
+    for t in first.findall('tie'): first.remove(t)
+    for i, t in enumerate(keeper.findall('tie')):
+        first.insert(list(first).index(first.find('duration')) + 1 + i, copy.deepcopy(t))
+    a = first.find('accidental')
+    if a is not None: first.remove(a)
+    ka = keeper.find('accidental')
+    if ka is not None:
+        after = [e for e in first if e.tag in ('type', 'dot', 'time-modification')][-1]
+        first.insert(list(first).index(after) + 1, copy.deepcopy(ka))
+    nt = first.find('notations')
+    if nt is not None:
+        for t in nt.findall('tied'): nt.remove(t)
+    kt = keeper.find('notations')
+    kties = [] if kt is None else kt.findall('tied')
+    if kties:
+        if nt is None:
+            nt = ET.Element('notations')
+            ly = first.find('lyric')
+            first.insert(list(first).index(ly) if ly is not None else len(first), nt)
+        for t in reversed(kties): nt.insert(0, copy.deepcopy(t))
+    if nt is not None and len(nt) == 0: first.remove(nt)
+
+def resolve_bar(m, k, pname, log):
+    """keep the k-th singer's notes (0 = highest) in bar m"""
+    voices = sounding_voices(m)
+    if len(voices) > 1:
+        keep = voices[min(k, len(voices) - 1)]
+        full = sum(int(n.findtext('duration')) for n in m.findall('note')
+                   if (n.findtext('voice') or '1') == voices[0] and n.find('chord') is None and n.find('grace') is None)
+        mine = [n for n in m.findall('note') if (n.findtext('voice') or '1') == keep]
+        if sum(int(n.findtext('duration')) for n in mine if n.find('chord') is None and n.find('grace') is None) != full:
+            raise SystemExit(f"bar {m.get('number')}: voice {keep} does not fill the bar; split it by hand")
+        # the moment of every note, to lend words across voices
+        t, at = 0, {}
+        for e in list(m):
+            if e.tag == 'backup': t -= int(e.findtext('duration'))
+            elif e.tag == 'forward': t += int(e.findtext('duration'))
+            elif e.tag == 'note':
+                if e.find('chord') is None and e.find('grace') is None:
+                    at.setdefault(t, []).append(e); t += int(e.findtext('duration'))
+        when = {id(n): tt for tt, ns in at.items() for n in ns}
+        for e in list(m):
+            if e.tag in ('backup', 'forward') or (e.tag == 'note' and (e.findtext('voice') or '1') != keep):
+                m.remove(e)
+        prev = None
+        for n in m.findall('note'):
+            if n.find('voice') is not None: n.find('voice').text = '1'
+            # borrow words only for a note that starts a sound outside a melisma: never a tie continuation
+            in_melisma = prev is not None and prev.find('lyric/extend') is not None
+            if not is_rest(n) and n.find('lyric') is None and 'stop' not in tie_types(n) and not in_melisma:
+                other = [o for o in at.get(when.get(id(n)), []) if o is not n and o.find('lyric') is not None]
+                if other:
+                    n.insert(list(n).index(n.find('notations')) + 1 if n.find('notations') is not None else len(n),
+                             copy.deepcopy(other[0].find('lyric')))
+            if n.find('chord') is None: prev = n
+        log.append(f"{pname} bar {m.get('number')}: voice {keep} kept")
+    for v, groups in chords_by_voice(m).items():
+        for g in groups:
+            if len(g) < 2: continue
+            order = sorted(g, key=midi, reverse=True)
+            keeper = order[min(k, len(order) - 1)]
+            was = sorted(midi(n) for n in g)
+            take_pitch(g[0], keeper)
+            for n in g[1:]: m.remove(n)
+            log.append(f"{pname} bar {m.get('number')}: chord {was} -> {midi(g[0])}")
+
+def mend_ties(part):
+    """drop tie halves that no longer join the same pitch"""
+    seq = [n for m in part.findall('measure') for n in m.findall('note') if n.find('grace') is None]
+    def drop(n, kind):
+        for t in [t for t in n.findall('tie') if t.get('type') == kind]: n.remove(t)
+        for nt in n.findall('notations'):
+            for t in [t for t in nt.findall('tied') if t.get('type') == kind]: nt.remove(t)
+            if len(nt) == 0: n.remove(nt)
+    for a, b in zip(seq, seq[1:]):
+        if 'start' in tie_types(a) and (is_rest(b) or midi(a) != midi(b) or 'stop' not in tie_types(b)): drop(a, 'start')
+        if 'stop' in tie_types(b) and (is_rest(a) or midi(a) != midi(b) or 'start' not in tie_types(a)): drop(b, 'stop')
+    if seq and 'stop' in tie_types(seq[0]): drop(seq[0], 'stop')
+    if seq and 'start' in tie_types(seq[-1]): drop(seq[-1], 'start')
+
+def split_divisi(root, part, log):
+    """replace a divided vocal part by one part per singer (see the docstring); returns the new parts"""
+    width = max(divisi_width(m) for m in part.findall('measure'))
+    if width < 2: return [part]
+    pid = part.get('id')
+    plist = root.find('part-list')
+    sp = next(s for s in plist.findall('score-part') if s.get('id') == pid)
+    name = sp.findtext('part-name') or pid
+    letters = 'abcdefgh'[:width]
+    new_names = [name + l if name[-1:].isdigit() else f'{name} {l}' for l in letters]
+    parts, sps = [], []
+    for k, l in enumerate(letters):
+        np_, ns = copy.deepcopy(part), copy.deepcopy(sp)
+        nid = pid if k == 0 else f'{pid}{l}'
+        for e in [np_, ns] + list(ns.iter()) + list(np_.iter('instrument')):
+            if e.get('id', '') == pid: e.set('id', nid)
+            elif e.get('id', '').startswith(pid + '-'): e.set('id', nid + e.get('id')[len(pid):])
+        ns.find('part-name').text = new_names[k]
+        for tag in ('part-abbreviation', 'instrument-name'):
+            for e in ns.iter(tag): e.text = new_names[k]
+        for m in np_.findall('measure'):
+            if divisi_width(m) > 1: resolve_bar(m, k, new_names[k], log)
+        mend_ties(np_)
+        parts.append(np_); sps.append(ns)
+    for parent, old, new in ((plist, sp, sps), (root, part, parts)):
+        i = list(parent).index(old); parent.remove(old)
+        for j, e in enumerate(new): parent.insert(i + j, e)
+    log.append(f"{pid}: {name} divided in some bars -> {', '.join(new_names)}")
+    return parts
+
 def process_part(part, keep_dotted, log, untie_all=False):
     notes = []   # (measure number, note element) in order, excluding chord members
     for m in part.findall('measure'):
@@ -117,9 +271,12 @@ def main():
     if '--parts' in sys.argv: only = set(sys.argv[sys.argv.index('--parts') + 1].split(','))
     tree = ET.parse(args[0]); root = tree.getroot()
     log = []
+    todo = []
     for part in root.findall('part'):
         if only and part.get('id') not in only: continue
         if not any(True for _ in part.iter('lyric')): continue      # not a vocal part
+        todo += [part] if '--keep-divisi' in sys.argv else split_divisi(root, part, log)
+    for part in todo:
         process_part(part, keep_dotted, log, untie_all)
     for l in log: print(l)
     print(f'{len(log)} changes')
