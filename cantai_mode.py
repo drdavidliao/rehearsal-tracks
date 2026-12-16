@@ -7,15 +7,17 @@
 What it changes (vocal parts only):
   * Divisi first. Cantai sings ONE note per staff at a time: given a chord it sang only the top note, given a
     second voice only voice 1, and the lower notes were in no stem. So a vocal part with a chord or a second
-    sounding voice in any bar becomes two (or more) parts, "Tenor 2" -> "Tenor 2a", "Tenor 2b"; "Baritone" ->
-    "Baritone a", "Baritone b" (the names rehearsal_mix.py files as "(Tenor 2) a"). Each new part carries the
-    whole line: outside the divided bars it is the old part, note for note. In a chord, part a takes the
-    highest pitch, b the next, and so on (a part beyond the chord's size takes its lowest note); the note keeps
-    the chord's words, beams, slurs, tuplets and articulations and takes its own pitch's accidental and ties.
-    Where the staff has two voices, a takes voice 1, b voice 2 (as voice 1), and a voice with no words of its
-    own borrows the other voice's syllable at the same moment (never on a tie continuation or inside a melisma). Ties that no longer join the same pitch are
-    removed. A bar with chords inside a second voice, or a voice that does not fill the bar, stops the script
-    (split it by hand). --keep-divisi turns this off.
+    sounding voice in any bar becomes two (or three) parts: "Baritone" -> "Baritone upper", "Baritone lower"
+    ("... upper", "... middle", "... lower" for three; rehearsal_mix.py files them as "(Baritone) lower").
+    Never a lone letter: Sibelius imported a part named "Baritone b" as a B-flat transposing baritone and
+    wrote it a major ninth high. Each new part carries the whole line: outside the divided bars it is the old
+    part, note for note. In a chord the upper part takes the highest pitch, the next part the next (a part
+    beyond the chord's size takes its lowest note); the note keeps the chord's words, beams, slurs, tuplets
+    and articulations and takes its own pitch's accidental and ties. Where the staff has two voices, upper
+    takes voice 1, lower voice 2 (as voice 1), and a note with no words borrows the other voice's syllable at
+    the same moment (never a tie continuation or a note inside a melisma). Ties that no longer join the same
+    pitch are removed. A bar with chords inside a second voice, a voice that does not fill the bar, or a part
+    dividing more than three ways stops the script (split it by hand). --keep-divisi turns this off.
   * Inside every melisma that contains a tie, each note that starts a sound gets a piece of the
     syllable: onset+vowel on the syllable note, the bare vowel on intermediate notes, vowel+coda on
     the last.  "gleams" over E♭-(E♭)-(E♭)-D-B♭-C-(C)-D becomes  glea / ea / ea / ea / eams.
@@ -201,12 +203,15 @@ def split_divisi(root, part, log):
     plist = root.find('part-list')
     sp = next(s for s in plist.findall('score-part') if s.get('id') == pid)
     name = sp.findtext('part-name') or pid
-    letters = 'abcdefgh'[:width]
-    new_names = [name + l if name[-1:].isdigit() else f'{name} {l}' for l in letters]
+    if width > 3:
+        raise SystemExit(f'{name}: divides {width} ways; split it by hand')
+    # words, never a lone letter: Sibelius read "Baritone b" as a B-flat baritone and wrote it a ninth high
+    letters = ['upper', 'lower'] if width == 2 else ['upper', 'middle', 'lower']
+    new_names = [f'{name} {l}' for l in letters]
     parts, sps = [], []
     for k, l in enumerate(letters):
         np_, ns = copy.deepcopy(part), copy.deepcopy(sp)
-        nid = pid if k == 0 else f'{pid}{l}'
+        nid = pid if k == 0 else f'{pid}{"bc"[k - 1]}'
         for e in [np_, ns] + list(ns.iter()) + list(np_.iter('instrument')):
             if e.get('id', '') == pid: e.set('id', nid)
             elif e.get('id', '').startswith(pid + '-'): e.set('id', nid + e.get('id')[len(pid):])

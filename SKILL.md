@@ -1425,22 +1425,25 @@ each chord and voice 1 only: the lower notes were in no stem, and `stem_audit.py
 file gives every divided part one part per singer, each carrying the whole line, and `cantai_mode.py` does it
 first, by default (`--keep-divisi` turns it off):
 
-- A vocal part with a chord or a second sounding voice in any bar becomes `Tenor 2a`, `Tenor 2b` (a name ending
-  in a digit takes the letter directly) or `Baritone a`, `Baritone b`: the names `rehearsal_mix.py` files as
-  `(Tenor 2) a`. Ask what the chorus calls the halves before mixing (9.4).
+- A vocal part with a chord or a second sounding voice in any bar becomes `Baritone upper`, `Baritone lower`
+  (`upper`, `middle`, `lower` for three; more stops the script), which `rehearsal_mix.py` files as
+  `(Baritone) lower`. Never a lone letter: Sibelius imported a part named `Baritone b` as a B-flat transposing
+  baritone and wrote its A3 as B4, a major ninth high, while `Baritone a` came in as a voice. Ask what the
+  chorus calls the halves before mixing (9.4).
 - Outside the divided bars each new part is the old part, note for note.
-- In a chord, a takes the highest pitch, b the next; a part beyond the chord's size takes its lowest note. The
+- In a chord, upper takes the highest pitch, the next part the next; a part beyond the chord's size takes its lowest note. The
   note keeps the chord's words, beams, slurs, tuplets and articulations, and its own pitch's accidental and ties.
-- Two voices on the staff: a takes voice 1, b voice 2. A note with no words borrows the other voice's syllable at
+- Two voices on the staff: upper takes voice 1, lower voice 2. A note with no words borrows the other voice's syllable at
   the same moment, except a tie continuation or a note inside a melisma (a held note tied in must not re-strike).
 - Ties left joining two different pitches are removed.
 - It stops, naming the bar, where a second voice has chords too or does not fill the bar: split that by hand.
 
 Check every split file against the print: at each moment the split parts' pitches together equal the print's,
-a is the top and b the bottom, the parts are unchanged outside the divided bars, and no sung note is left without
+the upper part is the top and the lower the bottom, the parts are unchanged outside the divided bars, and no sung note is left without
 a syllable. On that piece a second, separately written split agreed bar for bar, and songs with no divisi came out
 byte-identical. Hand over the new part names with the file: each new staff needs a Cantai voice in Sibelius
-before rendering, and the tracks gain a predominant-left track per half.
+before rendering, and check in Sibelius that every new staff sits in the octave of the part it came from;
+the tracks gain a predominant-left track per half.
 
 **Rule, as implemented in `cantai_mode.py`** (runs on the finished MusicXML):
 
@@ -2439,7 +2442,8 @@ a TTBB with piano whose score split Tenor 2 and Bass into a and b parts,
 renamed on the posting site by hand. A division of a section keeps the section in
 the parentheses and puts the suffix after them: `TITLE - (Tenor 2) a
 predominant-left.mp3`, `TITLE - (Bass) b predominant-left.mp3`. `rehearsal_mix.py` does
-that by default for a part name ending in a lone lower-case letter, takes
+that by default for a part name ending in a lone lower-case letter or in `upper`/`middle`/`lower`
+(`(Baritone) lower`, the divisi parts of Step 6), takes
 `--section "Voice=Section|suffix"` for anything else (`"Bari=Baritone|"`,
 `"Bass a=Bass 1|"`), and prints the mapping; `score_video.py` reads both forms.
 
@@ -4304,15 +4308,17 @@ for path in sys.argv[1:]:
 What it changes (vocal parts only):
   * Divisi first. Cantai sings ONE note per staff at a time: given a chord it sang only the top note, given a
     second voice only voice 1, and the lower notes were in no stem. So a vocal part with a chord or a second
-    sounding voice in any bar becomes two (or more) parts, "Tenor 2" -> "Tenor 2a", "Tenor 2b"; "Baritone" ->
-    "Baritone a", "Baritone b" (the names rehearsal_mix.py files as "(Tenor 2) a"). Each new part carries the
-    whole line: outside the divided bars it is the old part, note for note. In a chord, part a takes the
-    highest pitch, b the next, and so on (a part beyond the chord's size takes its lowest note); the note keeps
-    the chord's words, beams, slurs, tuplets and articulations and takes its own pitch's accidental and ties.
-    Where the staff has two voices, a takes voice 1, b voice 2 (as voice 1), and a voice with no words of its
-    own borrows the other voice's syllable at the same moment (never on a tie continuation or inside a melisma). Ties that no longer join the same pitch are
-    removed. A bar with chords inside a second voice, or a voice that does not fill the bar, stops the script
-    (split it by hand). --keep-divisi turns this off.
+    sounding voice in any bar becomes two (or three) parts: "Baritone" -> "Baritone upper", "Baritone lower"
+    ("... upper", "... middle", "... lower" for three; rehearsal_mix.py files them as "(Baritone) lower").
+    Never a lone letter: Sibelius imported a part named "Baritone b" as a B-flat transposing baritone and
+    wrote it a major ninth high. Each new part carries the whole line: outside the divided bars it is the old
+    part, note for note. In a chord the upper part takes the highest pitch, the next part the next (a part
+    beyond the chord's size takes its lowest note); the note keeps the chord's words, beams, slurs, tuplets
+    and articulations and takes its own pitch's accidental and ties. Where the staff has two voices, upper
+    takes voice 1, lower voice 2 (as voice 1), and a note with no words borrows the other voice's syllable at
+    the same moment (never a tie continuation or a note inside a melisma). Ties that no longer join the same
+    pitch are removed. A bar with chords inside a second voice, a voice that does not fill the bar, or a part
+    dividing more than three ways stops the script (split it by hand). --keep-divisi turns this off.
   * Inside every melisma that contains a tie, each note that starts a sound gets a piece of the
     syllable: onset+vowel on the syllable note, the bare vowel on intermediate notes, vowel+coda on
     the last.  "gleams" over E♭-(E♭)-(E♭)-D-B♭-C-(C)-D becomes  glea / ea / ea / ea / eams.
@@ -4498,12 +4504,15 @@ def split_divisi(root, part, log):
     plist = root.find('part-list')
     sp = next(s for s in plist.findall('score-part') if s.get('id') == pid)
     name = sp.findtext('part-name') or pid
-    letters = 'abcdefgh'[:width]
-    new_names = [name + l if name[-1:].isdigit() else f'{name} {l}' for l in letters]
+    if width > 3:
+        raise SystemExit(f'{name}: divides {width} ways; split it by hand')
+    # words, never a lone letter: Sibelius read "Baritone b" as a B-flat baritone and wrote it a ninth high
+    letters = ['upper', 'lower'] if width == 2 else ['upper', 'middle', 'lower']
+    new_names = [f'{name} {l}' for l in letters]
     parts, sps = [], []
     for k, l in enumerate(letters):
         np_, ns = copy.deepcopy(part), copy.deepcopy(sp)
-        nid = pid if k == 0 else f'{pid}{l}'
+        nid = pid if k == 0 else f'{pid}{"bc"[k - 1]}'
         for e in [np_, ns] + list(ns.iter()) + list(np_.iter('instrument')):
             if e.get('id', '') == pid: e.set('id', nid)
             elif e.get('id', '').startswith(pid + '-'): e.set('id', nid + e.get('id')[len(pid):])
@@ -6501,8 +6510,9 @@ Solo 1 5 deg right), without listening; the user may move them.
 Sections: the chorus's posting site files a track under the section named in parentheses, and shows
 a track whose parenthesised name is not one of the chorus's sections to EVERYONE. A voice
 that is a division of a section goes in as the section plus a suffix after the parentheses:
-"Tenor 2a" -> "(Tenor 2) a", "Bass b" -> "(Bass) b". That is the default for a name ending in
-a lone lower-case letter; everything else is used as it is. Override per voice with
+"Tenor 2a" -> "(Tenor 2) a", "Bass b" -> "(Bass) b", "Baritone lower" -> "(Baritone) lower".
+That is the default for a name ending in a lone lower-case letter or in upper/middle/lower (the
+divisi parts cantai_mode.py makes); everything else is used as it is. Override per voice with
 --section "Voice=Section|suffix" ("Tenor 2a=Tenor 2|a", "Bari=Baritone|", or "Descant=|" for
 no parentheses at all). The mapping is printed; confirm it with the user before handing over
 the tracks, since each chorus names its sections its own way.
@@ -6624,12 +6634,14 @@ def fftconv(x, h):
 
 def section_of(n, sections):
     """(section, suffix) for a voice: --section if given; a Solo... voice has no section; a name
-    ending in a lone lower-case letter ("Tenor 2a", "Bass b") is that section divided."""
+    ending in a lone lower-case letter ("Tenor 2a", "Bass b") or in upper/middle/lower (cantai_mode.py's
+    divisi parts: "Baritone lower" -> "(Baritone) lower") is that section divided."""
     if n in sections:
         return sections[n]
     if n.lower().startswith('solo'):
         return '', ''
-    m = re.fullmatch(r'(.*\d)([a-z])', n) or re.fullmatch(r'(.*\S) ([a-z])', n)
+    m = (re.fullmatch(r'(.*\S) (upper|middle|lower)', n) or re.fullmatch(r'(.*\d)([a-z])', n)
+         or re.fullmatch(r'(.*\S) ([a-z])', n))
     return (m.group(1), m.group(2)) if m else (n, '')
 
 

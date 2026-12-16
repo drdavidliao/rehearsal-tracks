@@ -39,8 +39,9 @@ Solo 1 5 deg right), without listening; the user may move them.
 Sections: the chorus's posting site files a track under the section named in parentheses, and shows
 a track whose parenthesised name is not one of the chorus's sections to EVERYONE. A voice
 that is a division of a section goes in as the section plus a suffix after the parentheses:
-"Tenor 2a" -> "(Tenor 2) a", "Bass b" -> "(Bass) b". That is the default for a name ending in
-a lone lower-case letter; everything else is used as it is. Override per voice with
+"Tenor 2a" -> "(Tenor 2) a", "Bass b" -> "(Bass) b", "Baritone lower" -> "(Baritone) lower".
+That is the default for a name ending in a lone lower-case letter or in upper/middle/lower (the
+divisi parts cantai_mode.py makes); everything else is used as it is. Override per voice with
 --section "Voice=Section|suffix" ("Tenor 2a=Tenor 2|a", "Bari=Baritone|", or "Descant=|" for
 no parentheses at all). The mapping is printed; confirm it with the user before handing over
 the tracks, since each chorus names its sections its own way.
@@ -162,12 +163,14 @@ def fftconv(x, h):
 
 def section_of(n, sections):
     """(section, suffix) for a voice: --section if given; a Solo... voice has no section; a name
-    ending in a lone lower-case letter ("Tenor 2a", "Bass b") is that section divided."""
+    ending in a lone lower-case letter ("Tenor 2a", "Bass b") or in upper/middle/lower (cantai_mode.py's
+    divisi parts: "Baritone lower" -> "(Baritone) lower") is that section divided."""
     if n in sections:
         return sections[n]
     if n.lower().startswith('solo'):
         return '', ''
-    m = re.fullmatch(r'(.*\d)([a-z])', n) or re.fullmatch(r'(.*\S) ([a-z])', n)
+    m = (re.fullmatch(r'(.*\S) (upper|middle|lower)', n) or re.fullmatch(r'(.*\d)([a-z])', n)
+         or re.fullmatch(r'(.*\S) ([a-z])', n))
     return (m.group(1), m.group(2)) if m else (n, '')
 
 
