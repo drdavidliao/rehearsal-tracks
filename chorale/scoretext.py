@@ -13,7 +13,7 @@ A token is `pitches` `duration` `dot?` `tie?` `slur?` `=syllable?`:
     pitches     R for a rest, else one or more of A-G with optional #/b and an
                 octave digit, comma separated: `D4`, `F#4`, `D4,F#4,A4`
     duration    w h q e s t  (whole … 32nd)
-    dot         `.` — one dot
+    dot         `.` — one dot, `..` — two
     tie         `~` — ties into the next event of the same line
     slur        `(` opens a slur, `)` closes one
     syllable    `=word`, `=word-` begins a word, `=-syl-` continues it,
@@ -59,7 +59,7 @@ from fractions import Fraction as F
 from .events import DUR, check_bar, parse_pitch, pkey, pname
 
 _PITCHES = r'[A-G](?:##|bb|#|b)?\d!?\??~?(?:,[A-G](?:##|bb|#|b)?\d!?\??~?)*'
-_TOKEN = re.compile(r'(x?)(R|H|M|' + _PITCHES + r')([whqest]?)(\.?)([35]?)(~?)([()]?)'
+_TOKEN = re.compile(r'(x?)(R|H|M|' + _PITCHES + r')([whqest]?)(\.{0,2})([35]?)(~?)([()]?)'
                     r'(?:\{([a-z0-9_,]+)\})?')
 
 
@@ -77,9 +77,9 @@ def parse_token(tok, beats=4):
     if pitches == 'M':
         dur, base, dots = F(beats), F(4), 0
     else:
-        dots = 1 if dot else 0
+        dots = len(dot)                     # `.` one dot, `..` two
         base = DUR[d]
-        dur = base * (F(3, 2) if dot else 1) * {'3': F(2, 3), '5': F(4, 5)}.get(trip, 1)
+        dur = base * {0: 1, 1: F(3, 2), 2: F(7, 4)}[dots] * {'3': F(2, 3), '5': F(4, 5)}.get(trip, 1)
     ev = {'dur': dur, 'base': base, 'dots': dots, 'tie': bool(tie),
           'slur_start': slur == '(', 'slur_stop': slur == ')', 'lyric': None,
           'x': bool(x), 'triplet': trip == '3', 'flags': set((flags or '').split(',')) - {''}}

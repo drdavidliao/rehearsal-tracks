@@ -16,6 +16,9 @@ code, and build again. Delete a key to have it worked out afresh.
 
 ## A set
 
+A song from a licensed score is the same: its folder sits with the others, outside this public repository. `carol.py`
+says the format's optional parts for one (staves, two voices on one staff, key changes, printed chords, directions).
+
 A set folder holds `set.txt`, one song folder per line, and optionally `set.json` (`panel`, `space`). Song folders live
 with the other song folders, not in this public repository.
 

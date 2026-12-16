@@ -6,12 +6,12 @@ what every reader draws as G(add2).
 """
 import re
 
-SYMBOL = re.compile(r'([A-G])([#b]?)(m|maj9|maj7|m7|7|sus4|sus2|dim|aug|\(add2\)|\(add9\))?'
+SYMBOL = re.compile(r'([A-G])([#b]?)(m|maj9|maj7|m7|7|sus4|sus2|dim7|dim|aug|\(add2\)|\(add9\))?'
                     r'(?:/([A-G])([#b]?))?')
 
 KINDS = {None: 'major', 'm': 'minor', 'maj9': 'major-ninth', 'maj7': 'major-seventh',
          'm7': 'minor-seventh', '7': 'dominant', 'sus4': 'suspended-fourth',
-         'sus2': 'suspended-second', 'dim': 'diminished', 'aug': 'augmented',
+         'sus2': 'suspended-second', 'dim7': 'diminished-seventh', 'dim': 'diminished', 'aug': 'augmented',
          '(add2)': 'major', '(add9)': 'major'}
 
 ADDED = {'(add2)': 2, '(add9)': 9}

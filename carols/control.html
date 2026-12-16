@@ -9,7 +9,14 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font: 13px -apple-system, "Avenir Next", sans-serif;
                user-select: none; -webkit-user-select: none; }
-  body { padding: 10px; border: 2px solid transparent; min-height: 100vh; }
+  /* the window holds everything at its own height, the set list taking what's left: the window never scrolls, the set
+     list does, with its own scrollbar (the Find results scroll without one) */
+  html, body { height: 100%; overflow: hidden; }
+  body { padding: 10px; border: 2px solid transparent; display: flex; flex-direction: column; }
+  #found { scrollbar-width: none; }
+  #found::-webkit-scrollbar { display: none; }
+  body > * { flex: none; }
+  body > #list { flex: 1 1 0; min-height: 50px; }
   body.keyed { border-color: var(--accent); }
   #keyed { display: none; color: var(--accent); font-weight: 700; font-size: 11px; letter-spacing: .1em; float: right; }
   body.keyed #keyed { display: block; }
@@ -17,31 +24,33 @@
        margin: 0 0 6px; }
   .preview { position: relative; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--line); background: #556; }
   .preview iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; }
-  .where { margin: 6px 0; line-height: 1.45; color: var(--dim); font-variant-numeric: tabular-nums; min-height: 3.6em; }
+  /* every region keeps one size whatever it shows, so nothing in the window moves under the pointer between presses */
+  .where { margin: 6px 0; line-height: 1.45; color: var(--dim); font-variant-numeric: tabular-nums; height: 5.8em; overflow: hidden; }
   .where b { color: var(--text); font-weight: 600; }
   button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
            padding: 6px 10px; cursor: pointer; }
   button:active { filter: brightness(1.3); }
   button:disabled { opacity: .4; cursor: default; }
   .row { display: flex; gap: 6px; align-items: stretch; margin: 6px 0; flex-wrap: wrap; }
-  #next { flex: 1; font-size: 18px; font-weight: 700; padding: 12px; background: var(--accent); color: #16130b; border: 0;
+  #next { flex: 1; min-width: 0; font-size: 18px; font-weight: 700; padding: 12px; background: var(--accent); color: #16130b; border: 0;
           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #back { font-size: 15px; }
-  #hotkeys { color: var(--red); font-size: 12px; display: none; margin: 2px 0 6px; }
+  #hotkeys { color: var(--red); font-size: 12px; visibility: hidden; margin: 2px 0 6px; height: 1.3em; }
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
   .seg button { border: 0; border-radius: 0; background: transparent; color: var(--dim); padding: 5px 9px; }
   .seg button.on { background: var(--accent); color: #16130b; font-weight: 700; }
   #blank.on { background: var(--red); border-color: var(--red); }
+  #sections { min-height: 30px; display: flex; gap: 6px; flex-wrap: wrap; }
   #sections button { min-width: 34px; }
   #sections button.queued { outline: 2px solid var(--accent); }
   #sections button.here { background: #3a4150; }
   #find { width: 100%; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
           font: inherit; user-select: text; -webkit-user-select: text; }
-  #found { max-height: 90px; overflow: auto; }
+  #found { height: 48px; overflow: auto; }
   #found div { padding: 2px 6px; cursor: pointer; color: var(--dim); }
   #found div.first { color: var(--text); }
   #found div:hover { background: var(--panel); }
-  #list { border: 1px solid var(--line); border-radius: 6px; max-height: 220px; overflow: auto; }
+  #list { border: 1px solid var(--line); border-radius: 6px; overflow: auto; }
   #list div { padding: 4px 8px; display: flex; gap: 8px; cursor: default; }
   #list div.sel { background: #2b3242; }
   #list div.open { font-weight: 700; color: var(--accent); }
@@ -60,9 +69,8 @@
   <span class="seg" id="theme"><button data-v="dark">Dark</button><button data-v="light">Light</button></span>
   <span class="seg" id="view"><button data-v="tune">Tune</button><button data-v="root">Melody + root</button></span>
   <span class="seg" id="mode"><button data-v="words">Words</button><button data-v="game">Game</button></span>
-  <button id="reveal" title="r">Reveal</button>
 </div>
-<div class="row" id="sections"></div>
+<div class="row"><span id="sections"></span><button id="reveal" title="r" style="margin-left:auto">Reveal</button></div>
 <input id="find" placeholder="Find words: Return makes the first next, ⇧Return goes there now" autocomplete="off">
 <div id="found"></div>
 <h1 style="margin-top:10px">Set</h1>
@@ -72,7 +80,7 @@
 <script>
 const $ = id => document.getElementById(id);
 let set = { songs: [] }, S = {}, sd = null, sel = null;
-const history = [], undo = [];          // Back steps; ⌘Z returns from a jump or a song change
+const undo = [];                        // ⌘Z returns from a jump or a song change
 const DISPLAY = ['song', 'phase', 'top', 'bottom', 'after', 'queued', 'blank', 'upnext', 'revealed'];
 
 async function getJSON(u, opt) { return (await fetch(u, Object.assign({ cache: 'no-store' }, opt || {}))).json(); }
@@ -88,9 +96,23 @@ async function slides(i) {
 
 function snapshot() { const o = {}; DISPLAY.forEach(k => o[k] = S[k]); return JSON.parse(JSON.stringify(o)); }
 function restore(o) { Object.assign(S, o); }
-function firstSong(from) { for (let i = from; i < set.songs.length; i++) if (set.songs[i].ok) return i; return null; }
+function firstSong(from, within) {
+  const songs = (within || set).songs;
+  for (let i = from; i < songs.length; i++) if (songs[i].ok) return i;
+  return null;
+}
+
+// Back and ⌘Z survive the page reloading itself (a newer control.html): kept for this window's session
+function keepSteps() {
+  try { sessionStorage.setItem('steps', JSON.stringify({ undo })); } catch (e) {}
+}
+try {
+  const kept = JSON.parse(sessionStorage.getItem('steps') || 'null');
+  if (kept) undo.push(...kept.undo);
+} catch (e) {}
 
 async function post() {
+  keepSteps();
   S.built = S.song != null && set.songs[S.song] ? set.songs[S.song].built : null;   // the slides page reads the song afresh when this changes
   await fetch('/state', { method: 'POST', body: JSON.stringify(S) });
   sd = await slides(S.song);
@@ -103,7 +125,6 @@ function lineAfter(i) { return sd && i + 1 < sd.lines.length ? i + 1 : null; }
 async function start(i) {
   if (i == null) return;
   undo.push(snapshot());
-  history.length = 0;
   S.song = i; sd = await slides(i);
   S.phase = 'song'; S.top = 0; S.bottom = lineAfter(0); S.after = S.bottom == null ? null : lineAfter(S.bottom);
   S.queued = false; S.blank = false; S.revealed = false;
@@ -113,37 +134,52 @@ async function start(i) {
 }
 
 async function next() {
-  if (S.blank) { history.push(snapshot()); S.blank = false; return post(); }
+  if (S.blank) { S.blank = false; return post(); }
   if (S.phase === 'between' || !S.phase) return start(S.upnext);
-  history.push(snapshot());
   if (S.phase === 'song') {
     if (S.after == null) S.phase = 'ended';
-    else { S.top = S.bottom; S.bottom = S.after; S.after = lineAfter(S.bottom); S.queued = false; }
+    // a page turn: the line the courtesy bar began comes to the top, the one after it under it
+    else { S.top = S.after; S.bottom = lineAfter(S.top); S.after = S.bottom == null ? null : lineAfter(S.bottom); S.queued = false; }
   } else if (S.phase === 'ended') S.phase = 'between';
   await post();
 }
 
 async function back() {
-  if (!history.length) return;
-  restore(history.pop());
+  // a page back, as Next is a page on: by the music, never by what was pressed before
+  if (S.blank) S.blank = false;
+  else if (S.phase === 'ended') S.phase = 'song';
+  else if (S.phase === 'song' && sd && S.top > 0) {
+    S.top = Math.max(0, S.top - 2); S.bottom = lineAfter(S.top); S.after = S.bottom == null ? null : lineAfter(S.bottom);
+    S.queued = false;
+  } else if (S.phase === 'song') {
+    // before the song's first page: between songs, with this one up next
+    S.upnext = S.song; S.phase = 'between';
+  } else if (S.phase === 'between' && S.song != null && S.upnext !== S.song && sd) S.phase = 'ended';
+  else if (S.phase === 'between' && S.upnext != null) {
+    // back past the start of the song that's up next: the end of the one before it
+    let p = S.upnext - 1;
+    while (p >= 0 && !set.songs[p].ok) p--;
+    if (p < 0) return;
+    S.song = p; sd = await slides(p); S.phase = 'ended';
+    S.top = Math.max(0, sd.lines.length - 2); S.bottom = lineAfter(S.top); S.after = null; S.upnext = firstSong(p + 1);
+  } else return;
   await post();
 }
 
 async function jump(i, now) {
   if (S.phase !== 'song' || i == null) return;
   if (now) {
-    undo.push(snapshot()); history.length = 0;
+    undo.push(snapshot());
     S.top = i; S.bottom = lineAfter(i); S.after = S.bottom == null ? null : lineAfter(S.bottom); S.queued = false;
   } else {
-    history.push(snapshot());
-    S.after = i; S.queued = true;
+      S.after = i; S.queued = true;
   }
   await post();
 }
 
-async function undoJump() { if (undo.length) { restore(undo.pop()); history.length = 0; await post(); } }
+async function undoJump() { if (undo.length) { restore(undo.pop()); await post(); } }
 async function toggle(k, v) { S[k] = v; await post(); }
-async function blank() { history.push(snapshot()); S.blank = !S.blank; await post(); }
+async function blank() { S.blank = !S.blank; await post(); }
 async function reveal() {
   if (!S.game || S.phase !== 'song' || S.revealed) return;
   S.revealed = true;
@@ -174,11 +210,11 @@ function show() {
   else label = S.upnext != null ? `Start: ${set.songs[S.upnext].title}` : 'End of set';
   nx.textContent = label;
   nx.disabled = !S.blank && (S.phase === 'between' || !S.phase) && S.upnext == null;
-  $('back').disabled = !history.length;
+  $('back').disabled = S.phase === 'between' && !S.blank && (S.upnext == null || S.upnext === firstSong(0)) && (S.song == null || S.upnext === S.song);
   $('blank').classList.toggle('on', !!S.blank);
   for (const [id, val] of [['theme', S.light ? 'light' : 'dark'], ['view', S.view || 'tune'], ['mode', S.game ? 'game' : 'words']])
     $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === val));
-  $('reveal').style.display = S.game ? '' : 'none';
+  $('reveal').style.visibility = S.game ? 'visible' : 'hidden';
   $('reveal').disabled = S.revealed || S.phase !== 'song';
   // where: the two lines the singer sees
   const w = [];
@@ -291,7 +327,7 @@ document.addEventListener('keydown', e => {
 // the app's hot keys and focus
 window.press = name => ({ next, back })[name]();
 window.keyed = on => document.body.classList.toggle('keyed', !!on);
-window.hotkeys = ok => { $('hotkeys').style.display = ok ? 'none' : 'block'; };
+window.hotkeys = ok => { $('hotkeys').style.visibility = ok ? 'hidden' : 'visible'; };
 
 /* a song rebuilt while the set is open: its lines may have changed, so the singer's place is kept by its bars and verse */
 let pagesSeen;
@@ -300,10 +336,20 @@ async function watchBuilds() {
     const pages = (await getJSON('/state')).pages;       // a newer control.html: load it
     if (pagesSeen === undefined) pagesSeen = pages; else if (pages !== pagesSeen) { location.reload(); return; }
     const fresh = await getJSON('/set');
-    const was = S.song != null && set.songs[S.song] ? set.songs[S.song].built : null;
+    // the set edited outside (set.txt): follow the open song and the one up next by their folders, not their places
+    const at = (f, from) => { if (f == null) return from; const i = fresh.songs.findIndex(x => x.folder === f); return i < 0 ? null : i; };
+    const openF = S.song != null && set.songs[S.song] ? set.songs[S.song].folder : null;
+    const nextF = S.upnext != null && set.songs[S.upnext] ? set.songs[S.upnext].folder : null;
+    const moved = fresh.songs.map(x => x.folder).join('\n') !== set.songs.map(x => x.folder).join('\n');
+    if (moved) {
+      S.song = at(openF, S.song);
+      S.upnext = nextF != null && at(nextF) != null ? at(nextF) : firstSong.call(null, (S.song ?? -1) + 1, fresh);
+    }
+    const was = S.song != null && set.songs.find(x => x.folder === openF) ? set.songs.find(x => x.folder === openF).built : null;
     const now = S.song != null && fresh.songs[S.song] ? fresh.songs[S.song].built : null;
     const old = sd;
     set = fresh;
+    if (moved && !(was !== now && old && S.phase === 'song')) { await post(); setTimeout(watchBuilds, 2000); return; }
     if (was !== now && old && S.phase === 'song') {
       sd = await slides(S.song);
       const place = i => i == null || !old.lines[i] ? null : [old.lines[i].verse, old.lines[i].bars[0]];
@@ -314,8 +360,7 @@ async function watchBuilds() {
       };
       S.top = find(place(S.top)) ?? 0;
       S.bottom = lineAfter(S.top); S.after = S.bottom == null ? null : lineAfter(S.bottom); S.queued = false;
-      history.length = 0;
-      await post();
+          await post();
     } else if (was !== now) await post();
     else show();
   } catch (e) {}

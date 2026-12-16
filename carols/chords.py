@@ -14,7 +14,7 @@ from fractions import Fraction as F
 PC = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 KINDS = [  # (suffix, intervals, complexity cost)
     ('', (0, 4, 7), 0.0), ('m', (0, 3, 7), 0.05), ('7', (0, 4, 7, 10), 0.08), ('m7', (0, 3, 7, 10), 0.12),
-    ('dim', (0, 3, 6), 0.3), ('maj7', (0, 4, 7, 11), 0.45), ('sus4', (0, 5, 7), 0.4),
+    ('dim', (0, 3, 6), 0.3), ('dim7', (0, 3, 6, 9), 0.15), ('maj7', (0, 4, 7, 11), 0.45), ('sus4', (0, 5, 7), 0.4),
 ]
 ACC = {-2: 'bb', -1: 'b', 0: '', 1: '#', 2: '##'}
 KEY_ORDER = {-1: 'BEADGCF', 1: 'FCGDAEB'}
@@ -43,8 +43,13 @@ def spans(carol, bar):
     return out
 
 
+SHARP_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
+FLAT_NAMES = ['C', 'Db', 'D', 'Eb', 'E', 'F', 'Gb', 'G', 'Ab', 'A', 'Bb', 'B']
+
+
 def spell(pcn, sounding, fifths):
-    """a pitch class spelled as one of the pitches that sound it, else as the key would"""
+    """a pitch class spelled as one of the pitches that sound it, else as the key would, else plainly (sharps in a sharp
+    key, flats in a flat one): a root no voice sounds must still have a name"""
     for p in sounding:
         if pc(p) == pcn:
             return p['step'] + ACC[p['alter']]
@@ -55,7 +60,7 @@ def spell(pcn, sounding, fifths):
                 in_key = step in KEY_ORDER.get(sign, '')[:abs(fifths)]
                 if (alt == sign) == in_key or alt == 0 and not in_key:
                     return step + ACC[alt]
-    return None
+    return (FLAT_NAMES if fifths < 0 else SHARP_NAMES)[pcn]
 
 
 def best(weights, bass_pc):
@@ -76,9 +81,9 @@ def best(weights, bass_pc):
 
 def work_out(carol):
     """-> [{'bar', 'at' (quarters into the bar), 'symbol', 'tones', 'bass'}] in order, one per change"""
-    bl = beat_len(carol.meter)
     out, last = [], None
     for bar in carol.bars:
+        bl = beat_len(carol.meter_at(bar))
         notes = spans(carol, bar)
         length = sum(e['dur'] for e in carol.notes[carol.voices[0]][bar])
         t = F(0)
@@ -108,7 +113,6 @@ def work_out(carol):
 
 def review(carol, chords):
     """-> [(bar, at, symbol, [notes struck on a beat that aren't chord tones])]"""
-    bl = beat_len(carol.meter)
     from chorale.events import pname
     flat = []
     for c in chords:

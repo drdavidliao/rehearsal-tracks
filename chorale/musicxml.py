@@ -199,7 +199,10 @@ def note_xml(e, spec, voice=1, beam='', stem=None, staff=None,
             nots += '<fermata/>'
         if nots:
             s += f'<notations>{nots}</notations>'
-        if pi == 0 and p is not None and e['lyric']:
+        if pi == 0 and p is not None and e['lyric'] and e['lyric'].get('stop') and not e['lyric'].get('text'):
+            # where an extender ends, under a note with no syllable of its own drawn (one whose words aren't shown)
+            s += f'<lyric number="{lyr_num}"><extend type="stop"/></lyric>'
+        elif pi == 0 and p is not None and e['lyric']:
             ly = e['lyric']
             pl = f' placement="{lyr_place}"' if lyr_place else ''
             if ly.get('hidden'):

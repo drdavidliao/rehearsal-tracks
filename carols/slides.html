@@ -26,8 +26,24 @@
 
   .line, .court, .dash, .label { position: absolute; transition: top .4s var(--ease), opacity .3s; }
   .line svg, .court svg { display: block; overflow: visible; }
+  .line, .court { transform-origin: 0 0; }
   .court { overflow: hidden; opacity: .5; }
+  /* a page turn: the courtesy bar travels up to where its line now starts and brightens as it goes, so the eye can follow
+     it; the old lines go first, and the new page comes in around it once it has landed */
+  .court.arriving { opacity: 1 !important; -webkit-mask-image: none; mask-image: none; z-index: 2;
+                   transition: top .6s cubic-bezier(.45, 0, .25, 1) .1s, left .6s cubic-bezier(.45, 0, .25, 1) .1s,
+                               transform .6s cubic-bezier(.45, 0, .25, 1) .1s, opacity .6s ease .1s; }
+  .leaving { transition: top .3s cubic-bezier(.4, 0, 1, 1), opacity .3s !important; }
+  /* once the courtesy bar has landed (.7 s): its line takes over from it, then the rest of the page, quickly */
+  .late { transition: opacity .15s ease .7s !important; }
+  .later { transition: opacity .2s ease .75s !important; }
+  /* a page back, the same scroll the other way: the page before slides down into place from above, the top line slides
+     down into the courtesy row, dimming and narrowing to its opening bars, and what was under it slides off the bottom */
+  .receding { opacity: .5 !important; z-index: 2;
+              transition: top .6s cubic-bezier(.45, 0, .25, 1), left .6s cubic-bezier(.45, 0, .25, 1), transform .6s cubic-bezier(.45, 0, .25, 1), opacity .6s ease, clip-path .6s cubic-bezier(.45, 0, .25, 1) !important; }
+  .scrollin { transition: top .6s cubic-bezier(.45, 0, .25, 1), opacity .45s ease !important; }
   .label.court-label { opacity: .5; }
+  .court svg .mNum { visibility: hidden; }              /* the next bar's number would peek in at the window's edge */
   .court.clipped { -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent); mask-image: linear-gradient(90deg, #000 70%, transparent); }
   .dash { border-left: .35rem dashed var(--other); opacity: .6; }
   /* a verse's number, just before its first word, in the words' own face */
@@ -40,7 +56,9 @@
   /* the score's colours: notes warm, staff and the rest cool, as the player's dark score */
   svg { color: var(--other); fill: var(--other); }
   svg .staff > path, svg .barLine path, svg .ledgerLines path { stroke: var(--other); }
-  svg .clef, svg .keySig, svg .meterSig, svg .slur, svg .tie { fill: var(--other); color: var(--other); }
+  svg .clef, svg .keySig, svg .meterSig, svg .slur { fill: var(--other); color: var(--other); }
+  /* a tie is part of the note it holds: the notes' colour */
+  svg .tie, svg .tie path { fill: var(--note); stroke: var(--note); color: var(--note); }
   svg .note, svg .notehead, svg .stem, svg .stem path, svg .beam, svg .beam polygon, svg .flag, svg .dots, svg .accid,
   svg .rest, svg .chord { fill: var(--note); stroke: var(--note); color: var(--note); }
   svg .stem path { stroke: var(--note); }
@@ -49,6 +67,12 @@
   svg .harm, svg .harm text, svg .harm tspan { fill: var(--chord); }
   svg .harm text { font-family: "DIN Condensed", "Avenir Next Condensed", sans-serif; font-weight: normal; }
   body.nowords svg .verse { visibility: hidden; }
+  /* words printed in the music, "(Spoken)": the words' colour, and hidden with them for the game */
+  svg .dir, svg .dir text, svg .dir tspan { fill: var(--words); color: var(--words); }
+  body.nowords svg .dir { visibility: hidden; }
+  /* Tutti over a unison line drawn on one staff: a label, not words */
+  svg .dir.tutti, svg .dir.tutti text, svg .dir.tutti tspan { fill: var(--chord); }
+  body.nowords svg .dir.tutti { visibility: visible; }
   /* all the ink as one layer with one shadow under it: a tight halo that keeps every edge, and a wider soft one that
      lifts the music off whatever the camera shows through */
   #lines { filter: drop-shadow(0 0 .4rem #000) drop-shadow(.35rem .45rem 1.2rem #000) drop-shadow(0 .6rem 3rem #000) drop-shadow(0 .6rem 3rem #000); }
@@ -156,55 +180,141 @@ async function render(s) {
 
 function clear() { for (const k in shown) { shown[k].remove(); delete shown[k]; } }
 
+let rowStep = 0;          // how far apart the last page's rows were, in pixels: what leaves a page slides that far
+
 async function draw(s, sd) {
   const view = s.view || 'tune', P = px(), pad = sd.config.pad * P;
   const L = sd.lines;
-  // the slot each line sits in: the staff at the same height in every line of the view
-  const T = Math.max(...L.map(l => l.views[view].staff_top)), B = Math.max(...L.map(l => l.views[view].h - l.views[view].staff_top));
   const tagH = $('tag').getBoundingClientRect().height;
-  const y0 = tagH + pad * 0.6;
-  // the staff space: as big as lets every line of the song, with the courtesy bar after it, fit the panel's width, and
-  // two lines its height; never smaller than the set's (what build.py checked the lines fit)
-  // three rows: the two lines, and the courtesy bar on a row of its own under them, where the next line will start
-  const span = Math.max(...L.map(l => l.views[view].w));
+  const y0 = tagH + pad * 0.6, room = innerHeight - y0 - pad;
   const panelW = $('panel').getBoundingClientRect().width;
   // a gap between the rows (`row_gap` staff spaces), so the lines don't sit packed against each other
   const G = sd.config.row_gap ?? 2.5;
-  const sp = Math.max(sd.config.space[view] * P, Math.min((panelW - 2 * pad) / span, (innerHeight - y0 - pad) / (3 * (T + B) + 2 * G)));
-  const slotH = (T + B + G) * sp;
-  // the rows in the middle of the height under the tag, the camera showing above and below them
-  const top0 = y0 + Math.max(0, (innerHeight - y0 - 3 * slotH + G * sp) / 2);
+  const R = sd.rows || 3, cg = sd.courtesy_gap ?? 2;
+  const tv = L[s.top] && L[s.top].views[view], bv = s.bottom != null && L[s.bottom] ? L[s.bottom].views[view] : null;
+  const nv = s.after != null && L[s.after] && bv && s.phase === 'song' ? L[s.after].views[view] : null;
+  // the courtesy bar is the next line's own drawing, seen through a window on its first bar. On a page of two rows it
+  // stands at the end of the bottom line, and the next line's staves may lie further apart than the bottom line's: it is
+  // cut between its staves into bands, each set level with the bottom line's staff it continues
+  const bands = [];
+  if (nv && nv.bar1) {
+    const st = nv.staves || [], bs = (bv && bv.staves) || [];
+    const cuts = R === 2 ? st.slice(1).map(y => y - 1.8) : [];
+    const edges = [0, ...cuts, nv.h];
+    for (let i = 0; i + 1 < edges.length; i++) {
+      // its place against the bottom line's staff; where the bottom line has fewer staves (a Tutti line on one), the
+      // bands keep the next line's own spacing below the first
+      const j = i < bs.length && i < st.length ? i : 0;
+      const off = R === 2 && st.length && bs.length ? bs[j] - st[j] : 0;
+      bands.push({ i, top: edges[i], bot: edges[i + 1], off });
+    }
+  }
+  let sp, rowTop = [];
+  if (R === 2) {
+    // a page of two rows is drawn as big as its own two lines, and the courtesy bar after the bottom one, let it be:
+    // the lines stacked a row gap apart, in the middle of the height under the tag
+    const b1w = nv && nv.bar1 ? cg + nv.bar1.right - nv.bar1.left : 0;
+    const wNeed = Math.max(tv ? tv.w : 1, bv ? bv.w + b1w : 0);
+    const bottomH = bv ? Math.max(bv.h, ...bands.map(b => b.off + b.bot)) : 0;
+    const hNeed = (tv ? tv.h : 1) + (bv ? G + bottomH : 0);
+    sp = Math.min((panelW - 2 * pad) / wNeed, room / hNeed);
+    const t = y0 + Math.max(0, (room - hNeed * sp) / 2);
+    rowTop = [t, t + ((tv ? tv.h : 0) + G) * sp];
+  } else {
+    // the slot each line sits in: the staff at the same height in every line of the view. The staff space: as big as
+    // lets every line of the song fit the panel's width, and three rows its height (the two lines, and the courtesy bar
+    // on a row of its own under them, where the next line will start); never smaller than the set's
+    const T = Math.max(...L.map(l => l.views[view].staff_top)), B = Math.max(...L.map(l => l.views[view].h - l.views[view].staff_top));
+    const span = Math.max(...L.map(l => l.views[view].w));
+    sp = Math.max(sd.config.space[view] * P, Math.min((panelW - 2 * pad) / span, room / (3 * (T + B) + 2 * G)));
+    const slotH = (T + B + G) * sp, top0 = y0 + Math.max(0, (room - 3 * slotH + G * sp) / 2);
+    rowTop = [0, 1, 2].map(r => top0 + r * slotH);
+    // each line's drawing is set so its staff is at the slot's: rowTop is where a drawing with staff_top T starts
+    rowTop.T = T;
+  }
+  const lineTop = (r, v) => rowTop[r] + (R === 2 ? 0 : (rowTop.T - v.staff_top) * sp);
+  const step = rowTop[R === 2 ? 1 : 2] - rowTop[0];
   const want = {};
-  const rows = [[s.top, top0]];
-  if (s.bottom != null) rows.push([s.bottom, top0 + slotH]);
-  for (const [idx, y] of rows) {
+  const rows = [[s.top, 0]];
+  if (s.bottom != null) rows.push([s.bottom, 1]);
+  for (const [idx, r] of rows) {
     const l = L[idx];
     if (!l) continue;                 // a song rebuilt with other lines under a state saved before: nothing to draw there
-    const v = l.views[view];
-    want[`L${idx}`] = { idx, kind: 'line', file: v.svg, left: pad, top: y + (T - v.staff_top) * sp, w: v.w * sp, h: v.h * sp };
-    // a verse's number, or Ref., right before its first word, on the line that starts it
-    if (v.words && (idx === 0 || L[idx - 1].verse !== l.verse)) want[`B${idx}`] = { kind: 'label',
+    const v = l.views[view], y = lineTop(r, v);
+    want[`L${idx}`] = { idx, kind: 'line', file: v.svg, left: pad, top: y, w: v.w * sp, h: v.h * sp, sp };
+    // a verse's number, or Ref., right before its first word, on the line that starts it (a song of one verse has none)
+    if (v.words && l.label && (idx === 0 || L[idx - 1].verse !== l.verse)) want[`B${idx}`] = { kind: 'label',
       text: l.label === 'Ref.' ? 'Ref.' : l.label + '.', left: pad + (v.words.x - 0.6) * sp,
-      top: y + (T - v.staff_top + v.words.y) * sp - 0.8 * WORDS * sp, size: WORDS * sp };
+      top: y + v.words.y * sp - 0.8 * WORDS * sp, size: WORDS * sp };
   }
-  // the courtesy bar: the first bar of the line the next press brings, alone on the third row, just where that line's
-  // first bar will be (after its clef and key), with its place before the words
-  if (s.bottom != null && s.after != null && s.phase === 'song' && L[s.bottom] && L[s.after]) {
-    const nl = L[s.after], n = nl.views[view].courtesy, y = top0 + 2 * slotH;
-    want[`C${s.after}`] = { kind: 'court', file: n.svg, left: pad + n.left * sp, top: y + (T - n.staff_top) * sp,
-      w: n.w * sp, h: n.h * sp, shift: n.left * sp, full: (n.w + n.left) * sp, clipped: false };
-    if (n.words && (s.after === 0 || L[s.after - 1].verse !== nl.verse)) want[`CB${s.after}`] = { kind: 'label court-label',
-      text: nl.label === 'Ref.' ? 'Ref.' : nl.label + '.', left: pad + (n.words.x - 0.6) * sp,
-      top: y + (T - n.staff_top + n.words.y) * sp - 0.8 * WORDS * sp, size: WORDS * sp };
+  // the courtesy bar: the first bar of the line the next press brings, just where that line's first bar will be (after
+  // its clef and key) on a page of three rows, alone on the third; on a page of two, after the bottom line, a gap and a
+  // dashed barline
+  if (nv && nv.bar1) {
+    const nl = L[s.after], b1 = nv.bar1;
+    const x0 = R === 2 ? pad + (bv.w + cg) * sp - b1.left * sp : pad;           // where the next line's drawing starts
+    const y = R === 2 ? rowTop[1] : lineTop(2, nv);                              // and its top
+    for (const b of bands) want[`C${s.after}` + (b.i ? `/${b.i}` : '')] = { kind: 'court', file: nv.svg,
+      left: x0 + b1.left * sp, top: y + (b.off + b.top) * sp, w: (b1.right - b1.left) * sp, h: (b.bot - b.top) * sp,
+      b1l: b1.left, b1r: b1.right, band: b.top, bandBot: b.bot, full: nv.w * sp, fullH: nv.h * sp, sp, last: b.i === bands.length - 1 };
+    // the dashed barline, staff by staff, as the barlines are (none across the words between the staves)
+    // (beside each staff of the courtesy bar, where it stands: after a one-staff Tutti line, its second hangs below)
+    if (R === 2 && nv.staves) nv.staves.forEach((y, i) => { const b = bands[Math.min(i, bands.length - 1)];
+      want[`D${s.after}` + (i ? `/${i}` : '')] = { kind: 'dash', left: pad + (bv.w + cg / 2) * sp, top: rowTop[1] + (b.off + y) * sp, h: 4 * sp }; });
+    if (nv.words && nl.label && (s.after === 0 || L[s.after - 1].verse !== nl.verse)) want[`CB${s.after}`] = { kind: 'label court-label',
+      text: nl.label === 'Ref.' ? 'Ref.' : nl.label + '.', left: x0 + (nv.words.x - 0.6) * sp,
+      top: y + (bands[0] ? bands[0].off : 0) * sp + nv.words.y * sp - 0.8 * WORDS * sp, size: WORDS * sp };
   }
-  // what's no longer wanted slides up and fades
+  const isCourt = (k, i) => k === `C${i}` || k.startsWith(`C${i}/`);
+  // a page turn: the new top line is the one the courtesy bar showed the start of
+  const turning = Object.keys(shown).some(k => isCourt(k, s.top)) && !Object.keys(want).some(k => isCourt(k, s.top));
+  // a page back: the old top line is now the one the courtesy bars show the start of
+  const backing = !turning && s.after != null && !!shown[`L${s.after}`] && !want[`L${s.after}`] && !!want[`C${s.after}`];
+  const lastStep = rowStep || step;
   for (const k in shown) {
-    if (want[k] && shown[k].dataset.view === view && shown[k].dataset.song === String(s.song)) continue;
+    if (want[k] && shown[k].dataset.view === view && shown[k].dataset.song === String(s.song)
+        && Math.abs(parseFloat(shown[k].dataset.sp) - want[k].sp) < 1e-3) continue;
+    if (want[k] && shown[k].dataset.view === view && shown[k].dataset.song === String(s.song) && want[k].sp === undefined) continue;
     const e = shown[k]; delete shown[k];
+    if (turning && isCourt(k, s.top) && want[`L${s.top}`]) {
+      // the courtesy bar goes to the top row, where its bar now starts, and turns opaque; the line takes over from it.
+      // On a page of two rows it goes up and left, from the end of the bottom line to the start of the top one, and
+      // grows or shrinks to the new page's size
+      const t = want[`L${s.top}`], r = t.sp / parseFloat(e.dataset.sp);
+      e.classList.add('arriving');
+      e.style.top = (t.top + parseFloat(e.dataset.band) * t.sp) + 'px';
+      e.style.left = (t.left + parseFloat(e.dataset.b1l) * t.sp) + 'px';
+      e.style.transform = `scale(${r})`;
+      setTimeout(() => e.remove(), 1000);
+      continue;
+    }
+    if (backing && k === `L${s.after}`) {
+      // the top line slides to the courtesy bar's place, dims, and narrows to the bar the courtesy window shows: on a
+      // page of two rows down and right to the end of the bottom line, in its bands, at the new page's size
+      const lw = parseFloat(e.querySelector('svg').style.width), lh = parseFloat(e.querySelector('svg').style.height);
+      const so = parseFloat(e.dataset.sp);
+      const pieces = Object.entries(want).filter(([kk]) => isCourt(kk, s.after)).map(([, c]) => c);
+      pieces.forEach((c, n) => {
+        const x = n === 0 ? e : e.cloneNode(true);
+        if (n > 0) $('lines').appendChild(x);
+        const top = n === 0 ? '-60%' : c.band * so + 'px', bot = c.last ? '-60%' : (lh - c.bandBot * so) + 'px';
+        x.style.clipPath = `inset(${top} 0 ${bot} 0)`;
+        void x.offsetWidth;
+        x.classList.add('receding');
+        x.style.top = (c.top - c.band * c.sp) + 'px';
+        x.style.left = (c.left - c.b1l * c.sp) + 'px';
+        x.style.transform = `scale(${c.sp / so})`;
+        x.style.clipPath = `inset(${top} ${Math.max(0, lw - c.b1r * so)}px ${bot} ${c.b1l * so}px)`;
+        setTimeout(() => x.remove(), 1000);           // after the courtesy window that replaces it has faded in
+      });
+      continue;
+    }
     e.classList.add('leaving');
-    if (e.classList.contains('line') || e.classList.contains('label')) e.style.top = (parseFloat(e.style.top) - slotH) + 'px';
-    setTimeout(() => e.remove(), 450);
+    // what was on the page slides away as far as its rows were apart: up on a turn, down on a page back
+    e.style.top = (parseFloat(e.style.top) + (backing ? 1 : -1) * lastStep) + 'px';
+    setTimeout(() => e.remove(), 600);
   }
+  rowStep = step;
   for (const [k, w] of Object.entries(want)) {
     let e = shown[k];
     const fresh = !e;
@@ -213,26 +323,35 @@ async function draw(s, sd) {
       e.className = w.kind + ' entering';
       e.dataset.view = view;
       e.dataset.song = String(s.song);
+      if (w.sp !== undefined) e.dataset.sp = w.sp;
+      if (w.kind === 'court') { e.dataset.band = w.band; e.dataset.b1l = w.b1l; }
+      // in a page turn, the new top line appears where the courtesy bar has landed, and the rest of the page after it
+      if (turning) e.classList.add(k === `L${s.top}` || k === `B${s.top}` ? 'late' : 'later');
       if (w.kind === 'line' || w.kind === 'court') {
         e.innerHTML = await svg(s.song, w.file);
         const g = e.querySelector('svg');
         if (w.kind === 'line') { g.style.width = w.w + 'px'; g.style.height = w.h + 'px'; }
-        else { g.style.width = w.full + 'px'; g.style.height = w.h + 'px'; g.style.marginLeft = -w.shift + 'px'; }
+        else { g.style.width = w.full + 'px'; g.style.height = w.fullH + 'px'; g.style.marginLeft = -w.b1l * w.sp + 'px';
+               g.style.marginTop = -w.band * w.sp + 'px'; }
       }
       if (w.kind.startsWith('label')) { e.textContent = w.text; }
       $('lines').appendChild(e);
       shown[k] = e;
-      // a line coming in at the bottom starts there; one that was the bottom slides up from where it was
-      e.style.top = w.top + 'px';
+      // on a page back, the page before slides down into place from above; the courtesy bars are there once the old top
+      // line has slid down into them
+      if (backing && (w.kind === 'line' || w.kind === 'label')) { e.classList.add('scrollin'); e.style.top = (w.top - step) + 'px'; }
+      else e.style.top = w.top + 'px';
+      if (backing && w.kind !== 'line' && w.kind !== 'label') e.classList.add('later');
       // a timer, not an animation frame: frames don't come while OBS isn't drawing the source, and the line would stay unseen
       void e.offsetWidth;
-      setTimeout(() => e.classList.remove('entering'), 20);
+      setTimeout(() => { e.classList.remove('entering'); e.style.top = w.top + 'px'; }, 20);
+      if (turning || backing) setTimeout(() => e.classList.remove('late', 'later', 'scrollin'), 1100);
     }
     e.style.left = w.left + 'px';
-    e.style.top = w.top + 'px';
+    if (!(fresh && backing)) e.style.top = w.top + 'px';
     if (w.kind.startsWith('label')) e.style.fontSize = w.size + 'px';
     if (w.kind === 'dash') e.style.height = w.h + 'px';
-    if (w.kind === 'court') { e.style.width = w.w + 'px'; e.style.height = w.h + 'px'; e.classList.toggle('clipped', w.clipped); }
+    if (w.kind === 'court') { e.style.width = w.w + 'px'; e.style.height = w.h + 'px'; }
   }
 }
 

@@ -190,3 +190,66 @@ and brings the words back for this song; the next song is a guessing round again
 - **Bar numbers** on every bar, small and above the barline, with the chord symbols lifted a row above them; a verse's
   number sits just before its first word, on the line that starts the verse (decided in review: bars are how they say
   where). All the ink shares one drop shadow, a tight halo and a wider soft one, for the camera showing through.
+- **A press turns the page** (decided in review): the line the courtesy bar began moves to the top and the line after
+  it fills the second row, with the next courtesy bar under them; what was showing slides up and away. So a press comes
+  near the end of the bottom line, with the courtesy bar to sing on into while the page turns.
+- **The page turn is animated around the courtesy bar** (decided in review): the old lines clear away in 0.3 s, the
+  courtesy bar rises to the top row in 0.6 s turning fully opaque, and once it has landed its line takes over from it
+  and the rest of the new page fades in within 0.2 s. The time signature prints once, where the song starts, and each
+  courtesy bar is drawn as its line is, so it lands exactly on its line's notes; build.py checks that (LANDING).
+- **The courtesy bar is the next line's own first bar** (decided in review: it must look as it will once opaque): the
+  slides show the next line's drawing through a window from its first note to its first barline, dimmed, so the bar
+  that rises to the top is the same drawing as the line that takes over. The separately drawn courtesy bars, and the
+  checks that kept them in step, are gone; build.py checks every line has a first bar to frame.
+- **Page Up is the same scroll the other way** (decided in review: as easy to read as paper scrolling back): the page
+  before slides down into place from above, the top line slides down into the courtesy row, dimming and narrowing to its
+  opening bars, and what was below slides off the bottom. Page Up and Page Down move by the music, a page at a time,
+  never by retracing presses. The courtesy window shows up to the next line's first two bars.
+- **A page of two rows** (decided in review, for a song on two staves whose notes came out too small): `"rows": 2` in a
+  song's carol.json drops the courtesy row. The courtesy bar (one bar) moves to the end of the bottom line, after the
+  courtesy gap and a dashed barline, so each line is packed with room for it and the next line's first bar (a section's
+  last line: the widest section start). Each page is drawn as big as its own two lines and courtesy bar let it be, the
+  two lines stacked a row gap apart: no room is kept for the song's tallest line on every page, and the size changes
+  from page to page. build.py checks each line as sung with its courtesy bar for width, and with the next line for
+  height. The courtesy bar is cut between its staves into bands, each set level with the bottom line's staff it
+  continues (the next line's staves may lie further apart). A press moves the bands diagonally, up and left from the
+  end of the bottom line to the start of the top one, growing or shrinking to the new page's size, while the old lines
+  slide up one row. Page Up moves the top line down and right into the courtesy window, band by band. `"size"` in
+  carol.json packs a song's lines for notes that much bigger than the set's.
+- **Tutti** (decided in review): a line where every voice shown sings the same notes at the same pitch is drawn on the
+  melody's staff alone, marked Tutti (in the chords' colour, kept in Game) at the line where the unison starts; a
+  unison passage starting or ending is a strong place to end a line.
+- **Extender lines** (found in review: they were missing): a syllable held over the notes after it (`_` in the words)
+  gets an extender line, as chorale.events draws it; a syllable inside a word held only by a tie keeps its hyphen.
+  It ends on the last note held, even where the next words aren't drawn (a second part singing the melody's words).
+- **Ties in the notes' colour, over the staff lines; barlines stop at each staff** (decided in review): build.py moves
+  the ties to the end of each drawing, so a tie over a barline lies over the next bar's staff, and takes out the
+  stretches of barline between staves, clear of the words there; the line joining the staves at a system's start
+  stays. The courtesy bar's dashed barline is drawn staff by staff too.
+- **More bars per line** (decided in review: the right side was often empty): the note size is set by the height (two
+  lines and the courtesy row), so build.py packs each carol twice. Once as wide as the picture allows at that size, and
+  once at four bars at most. It keeps whichever has fewer lines, unless its notes would be more than 8% smaller. Lines
+  still end at phrase ends where they can. Over the 22 carols the lines fill 83% of the width on average (was about 74%).
+- **Licensed arrangements** (decided in review: a two-part arrangement the chorus bought, the parts on one staff, its
+  printed chords, no piano): the transcription lives in the song folder with the other songs, never in this repository,
+  and nothing in the code knows it. What the format gained, all optional and generic:
+  - `@staves G:S G:A G F` says which staff of the page holds which voice (a piano's staves hold none and are skipped by
+    the checks); `@show S A` draws two voices on the slides' staff through `chorale.collapse.merge_staff`: one voice where
+    they sing the same, chords on one stem where they move together, stems up and down where they part. A bar where one
+    part only rests is drawn as the other alone. The second part's words take a second line only in bars where they
+    differ (`collapse.lyric_split`), from a `[V1 A]` block that holds only the bars where it sings other words.
+  - `@key BAR FIFTHS` for a key change; `@direction BAR[+Q] TEXT` for words printed in the music ("(Spoken)"), shown in
+    italics under the staff and hidden with the lyrics in the game; `[CHORDS]` for chords the score prints, which are then
+    used as printed, never worked out.
+  - The note reader reads Finale fonts whose glyphs come through as Mac Roman text, and barlines drawn staff by staff;
+    the checks give each page its key and leave x-noteheads out; a note tied over a barline is spelled by the key, as
+    printed. `@words-differ BAR why` marks a word misprint written as meant, reported apart.
+- **Chord symbols kept apart** (found while building the arrangement): the chord check measured every symbol as zero
+  wide, so it had never caught a collision. Symbols are now measured in the face the slides draw them in (DIN Condensed,
+  sharps and flats an em each, as the browser borrows them). Where symbols come within 0.6 staff space of each other, a
+  line is spaced a little wider (to Verovio's spacingLinear 0.4), and past that the crowded symbols are drawn smaller, to
+  70% at least: Verovio keeps short notes at a fixed distance however wide it spaces, so changes an eighth apart can't
+  be spread. Three carols were repacked for it; one went from 4 lines to 5.
+- **A rest opening the next bar is a phrase end** for the line packer, as a rest ending the bar was: songs whose phrases
+  end on a note and pause after the barline broke lines short without it. A song of one verse shows no verse number.
+
