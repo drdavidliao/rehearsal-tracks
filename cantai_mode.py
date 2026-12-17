@@ -9,8 +9,8 @@ What it changes in the vocal parts (--parts limits which):
     second voice only voice 1, and the lower notes were in no stem. So a vocal part with a chord or a second
     sounding voice in any bar becomes two (or three) parts: "Baritone" -> "Baritone upper", "Baritone lower"
     ("... upper", "... middle", "... lower" for three; rehearsal_mix.py files them as "(Baritone) lower").
-    Never a lone letter: Sibelius imported a part named "Baritone b" as a B-flat transposing baritone and
-    wrote it a major ninth high. Each new part carries the whole line: outside the divided bars it is the old
+    Never a lone letter: a part named "Baritone b" came into Sibelius drawn a major ninth high (suspected,
+    untested: Sibelius read the "b" as a B-flat instrument). Each new part carries the whole line: outside the divided bars it is the old
     part, note for note. In a chord the upper part takes the highest pitch, the next part the next (a part
     beyond the chord's size takes its lowest note); the note keeps the chord's words, beams, slurs, tuplets
     and articulations and takes its own pitch's accidental and ties. Where the staff has two voices, upper
@@ -226,7 +226,7 @@ def split_divisi(root, part, log):
     name = sp.findtext('part-name') or pid
     if width > 3:
         raise SystemExit(f'{name}: divides {width} ways; split it by hand')
-    # words, never a lone letter: Sibelius read "Baritone b" as a B-flat baritone and wrote it a ninth high
+    # words, never a lone letter: "Baritone b" came into Sibelius a ninth high (the "b" read as B-flat? untested)
     letters = ['upper', 'lower'] if width == 2 else ['upper', 'middle', 'lower']
     new_names = [f'{name} {l}' for l in letters]
     parts, sps = [], []
