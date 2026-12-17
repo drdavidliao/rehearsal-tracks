@@ -75,10 +75,9 @@ through measure 5 beat 4, someone might write something like:
 
 ### 🔧 &nbsp;Add kludges for Cantai
 
-To deliberately damage the arrangement to work around Cantai bugs — for example
-removing some slurs and writing extra copies of a syllable, so that Cantai's
-melisma handling stops holding a note that should have moved on — attach the
-MusicXML and write something like:
+To make a copy of the arrangement that Cantai sings and plays right (divided parts
+split, drum sounds named, odd syllables respelled), attach the MusicXML and write
+something like:
 
 ```
 Make the attached MusicXML compatible with Cantai.
@@ -89,6 +88,16 @@ wherever a part divides (two notes on one stem, or two voices on one staff) the 
 gives each singer a part of their own, carrying the whole line: `Baritone upper` and
 `Baritone lower`. Give each new staff a Cantai voice in Sibelius before rendering, and check
 it sits in the right octave. Without this, Cantai sings only the top note and the lower singers have no track.
+
+**Drum parts get their sounds named.** A drum staff's lines mean drums only by convention, and
+Sibelius played a drum part with no named sounds as silence. Claude names a General MIDI drum for
+every note from the usual drum-set key and the score's own markings ("Conga Drums"); listen to
+the drums once after importing.
+
+**Melismas stay as printed.** Earlier Cantai versions held a tied note through the notes after
+it, and the workaround broke the syllable into pieces on every note ("ti / i / i / ime."), which
+sounds comic. Cantai 4.0.2 sang tied melismas right, so the pieces are no longer written; if a
+held note comes back, the old workaround is still there for those bars.
 
 **This file is for learning tracks only. Never print from it.** You always get the
 faithful file as well.
@@ -334,7 +343,7 @@ tried it on Windows yet.
 | `check_pdf_type.py` | Is this PDF vector (read it directly) or a scan (needs OMR)? | `pdfplumber` |
 | `find_performer_instructions.py` | Lists the "Solo", "Basses only", "unis." text that says *who sings*. These never survive OMR and are invisible to every other check. | `pdfplumber` |
 | `musicxml_qc.py` | Pre-synthesis QC: bar lengths, lyrics, octave jumps, clef flips. | stdlib |
-| `cantai_mode.py` | Post-processes a finished file so Cantai sings every note. Not for printing. | stdlib |
+| `cantai_mode.py` | Post-processes a finished file for Cantai: divided parts split, drum sounds named; the retired melisma workaround behind `--break-melismas`. Not for printing. | stdlib |
 | `lyric_collisions.py` | Renders a laid-out score and reports syllables that would overlap, so bars-per-system is chosen by measurement rather than by squinting. | `verovio`, `lxml` |
 | `verify.py` | Runs every Step 5 check on a finished MusicXML (against the PDF when given one) and prints a PASS / FAIL / MANUAL / N/A / NOT RUN table for the handback. A check that could not run says so rather than disappearing. | `lxml`; `pdfplumber` with `--pdf` |
 | `rehearsal_mix.py` | Mixes the whole rehearsal-track set from the stems: predominant-left per part, plus plain, panned and 3D Balanced. | `numpy`, `ffmpeg`; `slab` for 3D |
@@ -364,7 +373,7 @@ python3 check_pdf_type.py score.pdf
 python3 find_performer_instructions.py score.pdf --all-text
 python3 musicxml_qc.py score.musicxml
 python3 verify.py score.musicxml --pdf score.pdf --lanes "0a=Tenor,0b=Lead,1a=Baritone,1b=Bass"
-python3 cantai_mode.py score.musicxml score-cantai.musicxml --untie-all
+python3 cantai_mode.py score.musicxml score-cantai.musicxml --drum-map drum_map.json   # map only if the score has drums off the usual key
 python3 lyric_collisions.py score-laid-out.musicxml 7.0
 python3 stem_vs_score.py score.musicxml "Tenor 1=Tenor 1.wav" "Bass=Bass.wav"
 python3 stem_audit.py score.musicxml "Tenor 1=Tenor 1.wav" "Bass=Bass.wav" "Piano=Piano.wav"

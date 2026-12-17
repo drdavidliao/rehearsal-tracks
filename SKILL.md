@@ -42,8 +42,8 @@ Then click to select a run of beats and type what should happen there.
 Make the attached MusicXML compatible with Cantai.
 ```
 
-This deliberately damages the notation to work around Cantai's melisma
-handling. Never print from it.
+This changes the notation to suit Cantai (divided parts split, drum sounds
+named). Never print from it.
 
 Then open the MusicXML in Sibelius (sibelius.com) to play it with Cantai
 (cantai.app).
@@ -1401,22 +1401,30 @@ The checks:
 
 ## Step 6 — Cantai mode (optional; not for printing)
 
-Sibelius's Cantai singer reads lyrics from the score and, as of this writing,
-**does not start a new sound on a note that has no lyric of its own when that
-note follows a tie continuation**. It keeps holding the previous pitch. The
-notation is right, the ties are right, a sampled voice plays it right; only
-Cantai sustains. Diagnosed on the two-soloist TTBB: bar 57, a syllable on an E♭ eighth →
-E♭ half → E♭ eighth (tied), then D — Cantai held the E♭ through the D and the
-following eighths; switching the staff to a Sibelius Sounds voice fixed it.
-Pure slur melismas (no tie in the chain) sang fine. Adding text to the
-lyric-less note fixed it.
+The Cantai file is the print-faithful file made fit for Sibelius's Cantai singer, for learning tracks only.
+`cantai_mode.py` makes it, by default:
 
-So the workaround is lyric text on every note that must start a sound, and
-nothing else: keep the print-faithful file as the deliverable for engraving and
-produce a second file for learning tracks. Cantai's own guide documents only
-that it "reads Sibelius's lyric hyphens to map phonemes correctly"
-(https://cantai.app/sibelius); there is no published melisma rule, so expect
-this section to age.
+- **Divisi: one singer per part** (below).
+- **Melismas as printed.** Ties kept, each syllable whole on its first note, extenders as they were. On a
+  two-part pop arrangement with a band (2026-12-17, Cantai 4.0.2) every tied melisma, 1-4 notes after the
+  tie, was sung right, and the broken-up syllables of the old rule ("ti / i / i / ime.") sounded comic.
+  Not yet tried on long tied melismas. The old rule is kept below, retired, behind `--break-melismas`: reach
+  for it only where Cantai is heard holding a tied pitch through the notes after it, and then only on those
+  bars if possible.
+- **Drum sounds.** A drum-set or percussion part needs an explicit sound on every note. A drum staff's
+  positions mean drums only by a convention the file does not carry: a part with one score-instrument, no
+  `<midi-unpitched>` and no `<instrument>` on its notes imported into Sibelius silent. `cantai_mode.py` gives
+  every part with unpitched notes one score-instrument + midi-instrument per sound (channel 10,
+  `<midi-unpitched>` = General MIDI key + 1) and every unpitched note an `<instrument>`, chosen by display
+  position and notehead from the common drum-set key (bass drum F4, snare C5, toms A4/D5/E5, hi-hat x G5,
+  open hi-hat circle-x G5, pedal hi-hat x D4, ride x F5, crash x A5). Check that key against the score's own
+  (a printed key, staff text such as "Conga Drums", what each head does in the music) and put every
+  difference, and every position the key lacks, in `--drum-map` (JSON, e.g. `{"D4": ["Low Conga", 64],
+  "F5 circle-x": ["Crash Cymbal", 49]}`); a position with no sound stops the script, naming its bars. A part
+  whose notes already name sounding instruments is left alone. Listen to the drum staff after importing.
+- Respelled vocables and contractions (below), in the Cantai file only.
+
+### Divisi: one singer per part
 
 **Divisi: one singer per part, before anything else.** A Cantai voice sings one note at a time. On a TTBB
 with a solo whose Cantai file kept the print's divisi on the staff (a two-note chord in three parts, and one bar
@@ -1445,28 +1453,7 @@ byte-identical. Hand over the new part names with the file: each new staff needs
 before rendering, and check in Sibelius that every new staff sits in the octave of the part it came from;
 the tracks gain a predominant-left track per half.
 
-**Rule, as implemented in `cantai_mode.py`** (runs on the finished MusicXML):
-
-- A *melisma group* is a lyric-bearing note plus the lyric-less notes after it
-  up to the next syllable or rest.
-- If the group contains a tie continuation, every note in it that starts a
-  sound gets a piece of the syllable: onset+vowel on the syllable note, the bare
-  vowel on intermediate notes, vowel+final consonants (with punctuation) on the
-  last. `gleams` over E♭ ~E♭ ~E♭ D B♭ C ~C D → `glea / ea / ea / ea / eams`;
-  `now,` over C ~C D → `now / ow,`; `ful` over F ~G G → `fu / ul`; an in-word
-  syllable such as `smil-` keeps its hyphen semantics on the outer pieces.
-- A **dotted** tie-continuation in the middle of such a group is un-tied and
-  re-sung on the vowel (`G3 half ~ G3 dotted quarter` → `G3 half`, `G3 dotted
-  quarter: ea`). `--keep-dotted-ties` turns it off.
-- `--untie-all`: every tie continuation inside a real melisma (a tie chain
-  followed by at least one further sung note) is un-tied and re-sung on the
-  vowel, so no tie survives in a melisma. Plain tied holds that lead straight
-  into the next syllable (`seen ~`, `bright. ~`) are left alone; they never
-  misbehaved. **This is the setting that finally worked** on the reference
-  score; see the rounds below.
-- Groups with no tie are left exactly as printed. So is everything outside
-  melismas. Extension lines are re-derived so a piece gets `<extend/>` only if
-  lyric-less notes still follow it.
+### Respellings
 
 **Respell vocables, in the Cantai file only.** Cantai pronounces each syllable
 as though it were an isolated English word, so the `Li, li, li` and `Ni, ni, ni`
@@ -1479,6 +1466,49 @@ keeps the engraver's spelling. Look for this whenever the text contains
 non-words: vocalise syllables, scat, and any invented syllable are the ones a
 grapheme-to-phoneme model has no dictionary entry for.
 
+### Retired: breaking tied melismas (`--break-melismas`)
+
+Kept as a record, in case a renderer holds a tied melisma again. Until 2026-12-17 this was the default.
+Sibelius's Cantai singer reads lyrics from the score and, as of the reference score's renders,
+**did not start a new sound on a note that has no lyric of its own when that
+note follows a tie continuation**. It kept holding the previous pitch. The
+notation is right, the ties are right, a sampled voice plays it right; only
+Cantai sustains. Diagnosed on the two-soloist TTBB: bar 57, a syllable on an E♭ eighth →
+E♭ half → E♭ eighth (tied), then D — Cantai held the E♭ through the D and the
+following eighths; switching the staff to a Sibelius Sounds voice fixed it.
+Pure slur melismas (no tie in the chain) sang fine. Adding text to the
+lyric-less note fixed it.
+
+So the workaround was lyric text on every note that must start a sound, and
+nothing else: keep the print-faithful file as the deliverable for engraving and
+produce a second file for learning tracks. Cantai's own guide documents only
+that it "reads Sibelius's lyric hyphens to map phonemes correctly"
+(https://cantai.app/sibelius); there is no published melisma rule, so expect
+this section to age.
+
+**The retired melisma rule, as implemented in `cantai_mode.py --break-melismas`** (runs on the finished MusicXML):
+
+- A *melisma group* is a lyric-bearing note plus the lyric-less notes after it
+  up to the next syllable or rest.
+- If the group contains a tie continuation, every note in it that starts a
+  sound gets a piece of the syllable: onset+vowel on the syllable note, the bare
+  vowel on intermediate notes, vowel+final consonants (with punctuation) on the
+  last. `gleams` over E♭ ~E♭ ~E♭ D B♭ C ~C D → `glea / ea / ea / ea / eams`;
+  `now,` over C ~C D → `now / ow,`; `ful` over F ~G G → `fu / ul`; an in-word
+  syllable such as `smil-` keeps its hyphen semantics on the outer pieces.
+- A **dotted** tie-continuation in the middle of such a group is un-tied and
+  re-sung on the vowel (`G3 half ~ G3 dotted quarter` → `G3 half`, `G3 dotted
+  quarter: ea`). `--keep-dotted-ties` turns it off.
+- `--untie-all` (with `--break-melismas`): every tie continuation inside a real melisma (a tie chain
+  followed by at least one further sung note) is un-tied and re-sung on the
+  vowel, so no tie survives in a melisma. Plain tied holds that lead straight
+  into the next syllable (`seen ~`, `bright. ~`) are left alone; they never
+  misbehaved. **This is the setting that finally worked** on the reference
+  score; see the rounds below.
+- Groups with no tie are left exactly as printed. So is everything outside
+  melismas. Extension lines are re-derived so a piece gets `<extend/>` only if
+  lyric-less notes still follow it.
+
 **What to tell the user:** the pieces are pronounced by Cantai as isolated
 words, so vowels drift (`lo` from `love` comes out "low"); pitch and syllable
 timing are right, which is what a learning track needs. A bad piece is fixed
@@ -1486,7 +1516,7 @@ by retyping that one lyric in Sibelius with a phonetic spelling. The Cantai
 file must not be used for printed parts.
 
 **Do it minimally and in rounds, and expect the renderer to be inconsistent.**
-The rounds on the reference score: (1) every melisma note gets a syllable —
+The rounds of the retired melisma rule on the reference score: (1) every melisma note gets a syllable —
 worked, but more than needed; (2) only after holds of 2½ beats or more —
 too narrow, sustains reappeared where a melisma ran into a second tie;
 (3) every sung note in a tie-containing melisma gets a piece, dotted
@@ -4302,10 +4332,10 @@ for path in sys.argv[1:]:
 #!/usr/bin/env python3
 """Post-process a finished, print-faithful MusicXML so Cantai (Sibelius's AI singer) sings every note.
 
-    python3 cantai_mode.py in.musicxml out.musicxml [--parts P3,P4,...] [--keep-dotted-ties] [--untie-all]
-                           [--keep-divisi]
+    python3 cantai_mode.py in.musicxml out.musicxml [--parts P3,P4,...] [--keep-divisi] [--drum-map MAP.json]
+                           [--break-melismas [--keep-dotted-ties] [--untie-all]]
 
-What it changes (vocal parts only):
+What it changes in the vocal parts (--parts limits which):
   * Divisi first. Cantai sings ONE note per staff at a time: given a chord it sang only the top note, given a
     second voice only voice 1, and the lower notes were in no stem. So a vocal part with a chord or a second
     sounding voice in any bar becomes two (or three) parts: "Baritone" -> "Baritone upper", "Baritone lower"
@@ -4319,7 +4349,12 @@ What it changes (vocal parts only):
     the same moment (never a tie continuation or a note inside a melisma). Ties that no longer join the same
     pitch are removed. A bar with chords inside a second voice, a voice that does not fill the bar, or a part
     dividing more than three ways stops the script (split it by hand). --keep-divisi turns this off.
-  * Inside every melisma that contains a tie, each note that starts a sound gets a piece of the
+  * Melismas are left as printed by default: ties kept, each syllable whole on its first note, extenders as
+    they were. On a two-part pop arrangement Cantai 4.0.2 sang every tied melisma (1-4 notes after the tie)
+    right, and the pieces below sounded comic (2026-12-17).
+  * --break-melismas: the retired rule, kept in case a tied melisma is held through again (older Cantai held
+    the tied pitch through the following lyric-less notes). Inside every melisma that contains a tie, each
+    note that starts a sound gets a piece of the
     syllable: onset+vowel on the syllable note, the bare vowel on intermediate notes, vowel+coda on
     the last.  "gleams" over E♭-(E♭)-(E♭)-D-B♭-C-(C)-D becomes  glea / ea / ea / ea / eams.
   * A dotted tie-continuation in the middle of such a melisma is un-tied and re-sung on the vowel.
@@ -4328,12 +4363,28 @@ What it changes (vocal parts only):
     further sung note) is un-tied and re-sung on the vowel, so no tie survives in a melisma at all
     (blunt fallback for renderers that mis-stitch tied phrases). Plain tied holds that lead straight
     into the next syllable are left alone.
-  * Pure slur melismas (no tie) are left as printed — Cantai handles those.
-  * Lyric extension lines are re-derived: a piece gets <extend/> only if lyric-less notes follow it.
+    Pure slur melismas (no tie) are left as printed. Lyric extension lines are re-derived: a piece gets
+    <extend/> only if lyric-less notes follow it. --keep-dotted-ties and --untie-all need --break-melismas.
+What it changes in every part with unpitched notes (a drum set, hand percussion), whatever --parts says:
+  * Drum sounds. Sibelius played nothing on a drum staff whose MusicXML had one score-instrument with no
+    <midi-unpitched> and no <instrument> on its notes: a staff position says which drum only by a convention
+    the file does not carry. Unless every unpitched note already names an instrument that has a
+    <midi-unpitched>, the part gets one score-instrument + midi-instrument (channel 10, <midi-unpitched> = the
+    General MIDI key + 1) per sound and every unpitched note an <instrument>. The sound comes from the note's
+    display position and notehead: DRUM_KEY below (the common drum-set key; check it against the score's
+    printed key) overridden by --drum-map, a JSON object {"F4": ["Bass Drum", 36], "F5 x": ["Ride Cymbal", 51],
+    "C5 circled": [...]} (position, then the notehead if not plain; General MIDI key, 0-based). A position the
+    map lacks stops the script, naming it and its bars.
 Prints one line per change.  Standard library only.
 """
-import sys, re, copy
+import sys, re, copy, json
 import xml.etree.ElementTree as ET
+
+# the common drum-set key: (display step+octave, notehead or None) -> (instrument name, General MIDI key)
+DRUM_KEY = {('F4', None): ('Bass Drum', 36), ('A4', None): ('Floor Tom', 43), ('C5', None): ('Snare Drum', 38),
+            ('D5', None): ('Mid Tom', 47), ('E5', None): ('High Tom', 50), ('G5', 'x'): ('Closed Hi-Hat', 42),
+            ('G5', 'circle-x'): ('Open Hi-Hat', 46), ('D4', 'x'): ('Pedal Hi-Hat', 44),
+            ('F5', 'x'): ('Ride Cymbal', 51), ('A5', 'x'): ('Crash Cymbal', 49)}
 
 VOWELS = 'aeiouy'
 
@@ -4569,10 +4620,55 @@ def process_part(part, keep_dotted, log, untie_all=False):
                 log.append(f"{part.get('id')} m{mn}: {text!r} -> {' / '.join(pieces)}")
         i = j
 
+def map_drums(root, part, drum_map, log):
+    """give every unpitched note of the part a General MIDI drum sound (see the docstring)"""
+    pid = part.get('id')
+    sp = next(s for s in root.iter('score-part') if s.get('id') == pid)
+    notes = [(m.get('number'), n) for m in part.findall('measure') for n in m.findall('note')
+             if n.find('unpitched') is not None]
+    if not notes: return
+    sounding = {mi.get('id') for mi in sp.findall('midi-instrument') if mi.find('midi-unpitched') is not None}
+    if all(n.find('instrument') is not None and n.find('instrument').get('id') in sounding for _, n in notes):
+        log.append(f'{pid}: drum sounds already mapped, left alone'); return
+    key = lambda n: (n.findtext('unpitched/display-step') + n.findtext('unpitched/display-octave'), n.findtext('notehead'))
+    missing = {}
+    for b, n in notes:
+        if key(n) not in drum_map: missing.setdefault(key(n), []).append(b)
+    if missing:
+        raise SystemExit(f'{sp.findtext("part-name") or pid}: no drum sound for ' + '; '.join(
+            f'{k[0]}{" " + k[1] if k[1] else ""} (bars {", ".join(dict.fromkeys(v))})' for k, v in missing.items())
+            + ' - add them to --drum-map')
+    used = sorted({drum_map[key(n)] for _, n in notes}, key=lambda v: (v[1], v[0]))
+    iid = {v: f'{pid}-I{v[1] + 1}' + ('' if [u[1] for u in used].count(v[1]) == 1 else f'-{used.index(v)}') for v in used}
+    for e in sp.findall('score-instrument') + sp.findall('midi-device') + sp.findall('midi-instrument'): sp.remove(e)
+    for v in used:
+        si = ET.SubElement(sp, 'score-instrument', id=iid[v]); ET.SubElement(si, 'instrument-name').text = v[0]
+    for v in used:
+        mi = ET.SubElement(sp, 'midi-instrument', id=iid[v])
+        ET.SubElement(mi, 'midi-channel').text = '10'; ET.SubElement(mi, 'midi-program').text = '1'
+        ET.SubElement(mi, 'midi-unpitched').text = str(v[1] + 1)
+    count = {}
+    for _, n in notes:
+        for e in n.findall('instrument'): n.remove(e)
+        v = drum_map[key(n)]
+        at = max(i for i, c in enumerate(n) if c.tag in ('unpitched', 'duration', 'tie')) + 1
+        n.insert(at, ET.Element('instrument', id=iid[v])); count[key(n)] = count.get(key(n), 0) + 1
+    log.append(f'{pid}: drum sounds (channel 10): ' + ', '.join(
+        f'{k[0]}{" " + k[1] if k[1] else ""} = {drum_map[k][0]} GM {drum_map[k][1]} x{c}' for k, c in count.items()))
+
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith('--') and sys.argv[i - 1] not in ('--parts', '--drum-map')]
     keep_dotted = '--keep-dotted-ties' in sys.argv
     untie_all = '--untie-all' in sys.argv
+    break_melismas = '--break-melismas' in sys.argv
+    if (keep_dotted or untie_all) and not break_melismas:
+        sys.exit('--untie-all and --keep-dotted-ties belong to the retired melisma rule: melismas now stay as printed. '
+                 'Drop them, or add --break-melismas to break tied melismas into pieces as before.')
+    drum_map = dict(DRUM_KEY)
+    if '--drum-map' in sys.argv:
+        for k, v in json.load(open(sys.argv[sys.argv.index('--drum-map') + 1])).items():
+            pos, _, head = k.partition(' ')
+            drum_map[(pos, head or None)] = (v[0], int(v[1]))
     only = None
     if '--parts' in sys.argv: only = set(sys.argv[sys.argv.index('--parts') + 1].split(','))
     tree = ET.parse(args[0]); root = tree.getroot()
@@ -4582,8 +4678,11 @@ def main():
         if only and part.get('id') not in only: continue
         if not any(True for _ in part.iter('lyric')): continue      # not a vocal part
         todo += [part] if '--keep-divisi' in sys.argv else split_divisi(root, part, log)
-    for part in todo:
-        process_part(part, keep_dotted, log, untie_all)
+    if break_melismas:
+        for part in todo:
+            process_part(part, keep_dotted, log, untie_all)
+    for part in root.findall('part'):
+        map_drums(root, part, drum_map, log)
     for l in log: print(l)
     print(f'{len(log)} changes')
     tree.write(args[1], encoding='UTF-8', xml_declaration=True)
