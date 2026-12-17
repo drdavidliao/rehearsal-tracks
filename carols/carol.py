@@ -19,6 +19,18 @@ words in blocks [V1] [V2] ... and [VR], and @ lines for what is printed around t
                                       be a voice of its own made of other voices' bars (`[M]` with `5: &S1`)
     @direction 9 (Spoken)             words printed in the music, at a bar and quarters into it (`9+3.5`): shown in
                                       italics under the staff, and hidden with the lyrics
+    @mark POS KIND [VOICES] [above|below] [-> POS] [TEXT]
+                                      a mark printed in the music, at a bar and quarters into it (`9+1.5`), one line
+                                      each: `tempo` (its words, metronome mark and all: `@mark 1 tempo Brightly
+                                      (♩ = 138)`), `reh` (a rehearsal letter or number: `@mark 9 reh A`), `dyn` (a
+                                      dynamic, on the staff of the voices named: `@mark 12+2 dyn T1 T2 mf`), `cresc` and
+                                      `dim` (a hairpin, to where it ends: `@mark 20 cresc B1 B2 -> 21+3`; the word
+                                      "cresc." is `text`), `text` (staff text in italics: `@mark 40 text rit.`) and
+                                      `textup` (upright). Above the staff unless `below`, as printed. Fermatas,
+                                      articulations and a cautionary accidental go on the note: `G4q{fermata}`,
+                                      `{acc}` `{stacc}` `{ten}` `{marc}`, `{caut}` (the accidental printed, in parentheses);
+                                      a dashed slur (a verse holds a syllable there, the others don't) is `{dslur}` on
+                                      the note it starts on, with `(` and `)` as for any slur
     @verses 3                         how many verse blocks
     @refrain 9-16                     bars sung after every verse with the same words each time, in [VR] (optional)
     @page-differs 18:2 WHY            a misprint read as meant (bar, staff 1 treble or 2 bass): check_heads reports it
@@ -57,6 +69,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 from chorale import scoretext
 
 VOICES = ['S', 'A', 'T', 'B']
+MARK_KINDS = ('tempo', 'reh', 'dyn', 'cresc', 'dim', 'text', 'textup')
+NOTE_FLAGS = {'fermata', 'acc', 'stacc', 'ten', 'marc', 'caut', 'dslur'}
 
 
 class Carol:
@@ -74,6 +88,7 @@ class Carol:
                 elif k == 'meter': self.meta.setdefault('meters', []).append(v)
                 elif k == 'key': self.meta.setdefault('keys', []).append(v)
                 elif k == 'direction': self.meta.setdefault('directions', []).append(v)
+                elif k == 'mark': self.meta.setdefault('marks', []).append(v)
                 else: self.meta[k] = v
             else:
                 body.append(line)
@@ -89,6 +104,27 @@ class Carol:
             where, text = spec.split(None, 1)
             bar, _, at = where.partition('+')
             self.directions.append((int(bar), F(at or 0), text))
+        # marks printed in the music (`@mark`): tempo, rehearsal marks, dynamics, hairpins, staff text
+        self.marks = []
+        for spec in self.meta.get('marks', []):
+            toks = spec.split()
+            where, kind, rest = toks[0], toks[1] if len(toks) > 1 else '', toks[2:]
+            bar, _, at = where.partition('+')
+            mk = {'bar': int(bar), 'at': F(at or 0), 'kind': kind, 'voices': [], 'place': 'above', 'end': None,
+                  'text': '', 'spec': spec}
+            while rest:
+                t = rest[0]
+                if kind not in ('tempo', 'reh') and re.fullmatch(r'[A-Z]\d*', t) and not mk['text']:
+                    mk['voices'].append(t)
+                elif t in ('above', 'below') and not mk['text']:
+                    mk['place'] = t
+                elif t == '->' and len(rest) > 1:
+                    b2, _, a2 = rest[1].partition('+')
+                    mk['end'] = (int(b2), F(a2 or 0)); rest = rest[1:]
+                else:
+                    mk['text'] = ' '.join(rest); break
+                rest = rest[1:]
+            self.marks.append(mk)
         # a voice is a capital and any digits: `G:SA`, `G:S1S2`, `G8:T1T2`
         self.staves = [(st.split(':')[0], re.findall(r'[A-Z]\d*', st.split(':')[1]) if ':' in st else [])
                        for st in self.meta.get('staves', 'G:SA F:TB').split()]
@@ -147,6 +183,13 @@ class Carol:
         for v in self.voices:
             scoretext.link_ties([e for b in sorted(self.notes[v]) for e in self.notes[v][b]])
         self.bars = sorted(self.notes[self.voices[0]])
+        # a cautionary accidental is the note's own, not its chord's: it stays with its pitch when two parts' notes are
+        # drawn as one chord
+        for v in self.voices:
+            for evs in self.notes[v].values():
+                for e in evs:
+                    if 'caut' in e.get('flags', ()):
+                        e['pitches'] = [dict(p, caut=True) for p in e['pitches']]
         self.words = {b[1:]: bars for b, bars in word_blocks.items() if ' ' not in b}
         # another voice's own words, where they differ from the top voice's: {(verse, voice): {occ: tokens}}
         self.part_words = {tuple(b[1:].split()): bars for b, bars in word_blocks.items() if ' ' in b}
@@ -219,6 +262,27 @@ class Carol:
                 if any(length.get(o, 0) + tot == full and length.get(o) != self.bar_len_at(o) for o in pair):
                     continue
                 errs.append(f'[{v}] bar {b}: {tot} quarters, not {full}')
+        for mk in self.marks:
+            where = f"@mark {mk['spec']}"
+            if mk['kind'] not in MARK_KINDS:
+                errs.append(f"{where}: no such kind (one of {', '.join(MARK_KINDS)})")
+            if mk['bar'] not in self.bars:
+                errs.append(f'{where}: no bar {mk["bar"]}')
+            elif not 0 <= mk['at'] < self.bar_len_at(mk['bar']) + (1 if mk['bar'] == self.bars[0] else 0):
+                errs.append(f'{where}: beat outside the bar')
+            for v in mk['voices']:
+                if v not in self.notes:
+                    errs.append(f'{where}: no voice {v}')
+            if mk['kind'] in ('cresc', 'dim') and (not mk['end'] or mk['end'][0] not in self.bars):
+                errs.append(f'{where}: a hairpin needs `-> BAR[+Q]` where it ends')
+            if mk['kind'] in ('tempo', 'reh', 'dyn', 'text', 'textup') and not mk['text']:
+                errs.append(f'{where}: no text')
+        for v in self.voices:
+            for b, evs in self.notes[v].items():
+                for e in evs:
+                    bad = e.get('flags', set()) - NOTE_FLAGS
+                    if bad:
+                        errs.append(f'[{v}] bar {b}: unknown flag {sorted(bad)} (one of {", ".join(sorted(NOTE_FLAGS))})')
         top = self.melody
         for o in [o for s in self.sections.values() for o in s]:
             if bar_of(o) not in self.bars:
@@ -270,8 +334,30 @@ class Carol:
 
     def syllables(self, verse, voice=None):
         """-> {occurrence: [lyric dict or None per note of the voice (the top one by default), rests as None]}, in the
-        order sung, words joined across bars"""
+        order sung, words joined across bars, each syllable with its extender line decided (`extend`) and the notes it
+        is held over (`held`)"""
         voice = voice or self.melody
+        out = self._syllables(verse, voice)
+        lined = self._tie_lines()
+        for s, held, tie_only, fig in self._holds(voice, out):
+            s['held'] = len(held)                # notes it is held over: its extender ends on the last
+            s['tie_only'] = bool(held) and tie_only
+            # SKILL.md 2.5: held over moving notes, a line (even where the page prints a hyphen or nothing); a syllable
+            # inside a word held only by a tie keeps its hyphen; a word end held only by a tie takes the page's line
+            # (`seen_`), or one where most of the same word on the same figure prints one (the engraver dropped it)
+            if not held:
+                s['extend'] = False
+            elif not tie_only:
+                s['extend'] = True
+            elif s['syllabic'] in ('begin', 'middle'):
+                s['extend'] = False
+            else:
+                got = lined.get(fig, [])
+                s['extend'] = s['printed_line'] or (bool(got) and sum(got) * 2 > len(got))
+                s['by_majority'] = s['extend'] and not s['printed_line']
+        return out
+
+    def _syllables(self, verse, voice):
         out, open_word = {}, False
         for o in self.sections[self.section_of(verse)]:
             toks = iter(self.part_words_at(verse, voice, o) or [])
@@ -282,15 +368,21 @@ class Carol:
                 t = next(toks)
                 if t == '_':
                     row.append(None); continue
+                # `seen_`: the page prints an extender line after it
+                printed = len(t) > 1 and t.endswith('_')
+                t = t[:-1] if printed else t
                 joins = t.endswith('-')
                 text = t.rstrip('-') if len(t) > 1 else t
                 syl = ('middle' if joins else 'end') if open_word else ('begin' if joins else 'single')
-                row.append({'text': text, 'syllabic': syl})
+                row.append({'text': text, 'syllabic': syl, 'printed_line': printed})
                 open_word = joins
             out[o] = row
-        # an extender line under a syllable held over the notes after it (`_`), as chorale.events draws it: not where a
-        # syllable inside a word is held only by a tie (it keeps its hyphen)
+        return out
+
+    def _holds(self, voice, out):
+        """-> [(syllable, the notes it is held over, held only by a tie?, its figure: word, note value, length held)]"""
         flat = [(e, s) for o in out for e, s in zip(self.notes[voice][bar_of(o)], out[o])]
+        res = []
         for i, (e, s) in enumerate(flat):
             if not s:
                 continue
@@ -299,9 +391,21 @@ class Carol:
                 if not f['pitches'] or t:
                     break
                 held.append(f)
-            s['held'] = len(held)                # notes it is held over: its extender ends on the last
-            s['extend'] = bool(held) and not (s['syllabic'] in ('begin', 'middle') and all(any(p.get('tie_stop') for p in h['pitches']) for h in held))
-        return out
+            tie_only = all(all(p.get('tie_stop') for p in h['pitches']) for h in held)
+            res.append((s, held, tie_only, (s['text'], e['dur'], sum(h['dur'] for h in held))))
+        return res
+
+    def _tie_lines(self):
+        """{figure: [printed line?, ...]} for every word end held only by a tie, in every verse and part with words"""
+        if getattr(self, '_lined', None) is None:
+            self._lined = {}
+            voices = {self.melody} | {v for (_, v) in self.part_words}
+            for verse in self.words:
+                for v in voices:
+                    for s, held, tie_only, fig in self._holds(v, self._syllables(verse, v)):
+                        if held and tie_only and s['syllabic'] in ('single', 'end'):
+                            self._lined.setdefault(fig, []).append(s['printed_line'])
+        return self._lined
 
     def unison(self, occ):
         """every voice shown sings this bar as one, same notes at the same pitch, on a song shown on more than one

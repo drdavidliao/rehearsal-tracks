@@ -8,6 +8,13 @@
         [--clip START,SECONDS] [--stills T1,T2,...] [--staff-px 44] [--jobs N] [--proof DIR]
         [--lyrics print.musicxml] [--lyric-plan PLAN.json | --no-lyrics | --lyrics-only]
 
+    Before the audio exists (the layout now, the timing later):
+    python3 score_video.py score.musicxml [--display ...] -o OUT_DIR --proof DIR [--stills T1,T2,...]
+        [--view "Tenor 1" ...]
+    No mp3: the screens are laid out exactly as they will be; --stills times are score seconds at the tempo
+    marks as written (0 = the first downbeat, fermatas not held), in the all-parts view and in each --view
+    part's own; "<title> - nominal @Ts.png" in OUT_DIR. No video, no lyric sheet, no checks file.
+
 The MusicXML is the one the audio was rendered from (one part per staff, as Sibelius and
 Cantai sing it). When that is a Cantai learning file, give the print-faithful file as
 --display: it is shown instead (normal words, slurs and ties), after a check that it has
@@ -73,8 +80,8 @@ CPU core (--jobs).
 
 The lyric sheet comes with them (lyric_sheet.py, SKILL.md 10.1): "<title> - lyric sheet.pdf", every
 part's words on one printable page (and, as its second page, the 16:9 video's page), and beside each
-video "<mp3 name>, lyrics.mp4" (16:9) and "<mp3 name>, lyrics, iPad.mp4" (3:4 portrait, the printed
-page), each syllable lit in the colours of the parts singing it, timed exactly as the score video is. Its
+video "<mp3 name>, lyrics.mp4" (16:9, drawn as the memorization lesson draws the sheet, sections shaded by
+kind), each syllable lit in the colours of the parts singing it, timed exactly as the score video is. Its
 plan, "<title> - lyric sheet plan.json" (--lyric-plan), says how the words fall into sections and
 rows and which word in each row is bold, with an emoji. With no plan the script writes a draft from
 the words (--lyrics, else --display when it has one part per staff, else the score) and stops
@@ -82,11 +89,12 @@ before rendering anything; it refuses a plan that is not finished. --no-lyrics m
 videos alone; --lyrics-only the lyric sheet and its videos alone.
 
 Needs verovio, cairosvg, lxml, numpy, pillow, fonttools and brotli (the Leipzig font fix,
-8.4) and ffmpeg with libx264; stem_vs_score.py and verify.py beside it. D.C., D.S. and codas are not
-followed (repeat signs and endings are). Seven videos of a 4:48 piece took 9 minutes on 2
+8.4) and ffmpeg with libx264; stem_vs_score.py and verify.py beside it. Repeat signs, endings and the
+D.C./D.S./coda/fine jumps marked in the file's <sound> elements are followed; each pass can be
+pinned on its own (--pin BAR+BEAT@PASS=, --pins). Seven videos of a 4:48 piece took 9 minutes on 2
 cores.
 """
-import sys, os, io, re, copy, math, argparse, subprocess, zipfile, tempfile, shutil, bisect
+import sys, os, io, re, copy, math, json, argparse, subprocess, zipfile, tempfile, shutil, bisect
 from concurrent.futures import ThreadPoolExecutor
 from fractions import Fraction as Fr
 import numpy as np
@@ -279,6 +287,39 @@ def mergeable(eu, el):
     return True
 
 
+SPANNERS = ('wedge', 'dashes', 'bracket', 'octave-shift', 'pedal')
+
+
+def dir_key(e):
+    """what a <direction> prints: its direction-type content, without placement"""
+    return tuple((x.tag, (x.text or '').strip(), x.get('type')) for x in e.iter()
+                 if x.tag not in ('direction', 'direction-type', 'offset', 'staff', 'voice', 'sound', 'footnote', 'level'))
+
+
+def timed_dirs(meas):
+    """[(time in divisions, <direction>)] in a measure"""
+    t, out = 0, []
+    for e in meas:
+        if e.tag == 'direction':
+            out.append((t, e))
+        elif e.tag in ('backup', 'forward'):
+            t += int(e.findtext('duration')) * (1 if e.tag == 'forward' else -1)
+        elif e.tag == 'note' and e.find('chord') is None and e.find('grace') is None:
+            t += int(e.findtext('duration') or 0)
+    return out
+
+
+def lower_dir(e):
+    """a lower part's <direction> for the shared staff: its spanners renumbered clear of the upper part's"""
+    d = copy.deepcopy(e)
+    for x in d.iter(*SPANNERS):
+        if x.get('number'):
+            x.set('number', str(int(x.get('number')) + 4))
+    if d.find('voice') is not None:
+        d.find('voice').text = '2'
+    return d
+
+
 def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
     """Write parts `up` and `lo` onto one staff; return the new <part>.
     owners[note id] -> set of part indices sounding that notehead;
@@ -348,6 +389,12 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
         take = set()
         if same_words and not merged[i]:
             take = {y for x, y in zip(ha, hb) if extends(lo_el[y]) and not extends(up_el[x])}
+        # a word's last syllable moved to voice 2 (with its extender, as the page prints "Cre - das.___"): Verovio
+        # hyphenates a word along one voice, and "a-" (voice 1) with "-gain!" in voice 2 drew the hyphens on to voice
+        # 1's next word, bars later. So the syllable before it ends its hyphen itself ("a -") and the moved one stands
+        # alone. A middle syllable is not moved (its word goes on in voice 1)
+        take -= {y for x, y in zip(ha, hb) if (up_el[x].findtext('lyric/syllabic') or 'single') == 'middle'}
+        split_end = {y for x, y in zip(ha, hb) if y in take and (up_el[x].findtext('lyric/syllabic') or '') == 'end'}
         if merged[i] or same_words:
             for x, y in zip(ha, hb):
                 if y in take:
@@ -359,7 +406,13 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
             for y in hb:
                 syl_holder[(pl, y)] = y
         taken_up = {x for x, y in zip(ha, hb) if y in take}
+        partner_take = {x: y for x, y in zip(ha, hb) if y in take}
         partner = {x['id']: y for x, y in zip(a, b)} if merged[i] else {}
+        # the lower part's directions (dynamics, hairpins, words) go on the shared staff too, except one the upper
+        # part already has at the same moment (one "mp" for both); in a chorded bar each before the note it is at
+        up_dirs = {(tt, dir_key(d)) for tt, d in timed_dirs(mU)}
+        lo_dirs = [(tt, d) for tt, d in timed_dirs(mL) if (tt, dir_key(d)) not in up_dirs]
+        pend = list(lo_dirs) if merged[i] else []
         t = Fr(0)
         placed_clef = False
         for e in mU:
@@ -385,12 +438,28 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
                     t += q if e.tag == 'forward' else -q
                 m.append(c)
                 continue
+            if c.find('chord') is None:
+                while pend and pend[0][0] <= t:
+                    m.append(lower_dir(pend.pop(0)[1]))
             if c.find('chord') is None and c.find('grace') is None:
                 t += int(c.findtext('duration') or 0)
             n_id = c.get('id')
             owners.setdefault(n_id, set()).add(pu)
             if n_id in taken_up:
                 strip(c, 'lyric')
+                if partner_take.get(n_id) in split_end:
+                    # the voice-1 syllable before it, already written: ends its own hyphen
+                    for pn in reversed([x for x in part.iter('note') if (x.findtext('voice') or '1') == '1']):
+                        ly = next((l for l in pn.findall('lyric') if (l.get('number') or '1') == '1'), None)
+                        if ly is None:
+                            continue
+                        sy = ly.find('syllabic')
+                        if sy is not None and sy.text in ('begin', 'middle'):
+                            sy.text = 'single' if sy.text == 'begin' else 'end'
+                            tx = ly.find('text')
+                            if tx is not None:
+                                tx.text = (tx.text or '') + ' -'
+                        break
             if merged[i]:
                 set_child(c, 'voice', '1')
                 m.append(c)
@@ -398,6 +467,7 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
                 if y is not None and not y['rest']:
                     if y['midi'] == midi(e):
                         owners[n_id].add(pl)                    # unison: one notehead, both parts
+                        UNISON_OF[y['id']] = n_id
                     else:
                         lc = copy.deepcopy(lo_el[y['id']])
                         strip(lc, 'lyric', 'beam', 'stem')
@@ -417,6 +487,8 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
                 if c.find('rest') is None:
                     set_child(c, 'stem', 'up')
                 m.append(c)
+        for _, d in pend:
+            m.append(lower_dir(d))
         if clef_due and lo_clef is not None and not placed_clef:
             at = etree.Element('attributes')
             at.append(copy.deepcopy(lo_clef))
@@ -431,7 +503,11 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
         # where both voices rest at the same moment for the same time, one rest is printed, lit
         # for both parts: two stacked copies of every rest read as clutter
         up_rests = {(x['rel'], x['dur']): x['id'] for x in a if x['rest'] and not x['chord']}
+        lo_keep = {id(d) for _, d in lo_dirs}
         for e in mL:
+            if e.tag == 'direction' and id(e) in lo_keep:
+                m.append(lower_dir(e))
+                continue
             if e.tag not in ('note', 'backup', 'forward'):
                 continue
             c = copy.deepcopy(e)
@@ -453,6 +529,8 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
                         c.remove(ly)
                     else:
                         ly.set('number', num)
+                        if c.get('id') in split_end and ly.find('syllabic') is not None:
+                            ly.find('syllabic').text = 'single'      # its hyphen is drawn by the syllable before
                         ly.attrib.pop('placement', None)
                         ly.attrib.pop('default-y', None)
                         ext = ly.find('extend')
@@ -467,6 +545,387 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
 ACC = {-2: 'flat-flat', -1: 'flat', 0: 'natural', 1: 'sharp', 2: 'double-sharp'}
 ACC_AFTER = ('type', 'dot', 'voice', 'instrument', 'footnote', 'level', 'unpitched', 'pitch', 'rest', 'chord',
              'grace', 'cue', 'duration', 'tie')
+
+
+def anchor_octave_shifts(root):
+    """Verovio reads an <octave-shift> placed by <offset> loosely: a short 8vb under a piano LH ran on for bars as a
+    dashed line under the RH, its notes printed at sounding pitch ("could not be set as running"). Move each start
+    to just before the first note of its staff at or after its moment, and each stop to just before the last note of
+    its staff that starts before its moment (the shift's last note), without the offset. Returns how many moved."""
+    n = 0
+    for part in root.findall('part'):
+        for m in part.findall('measure'):
+            ds = [d for d in m.findall('direction') if d.find('direction-type/octave-shift') is not None]
+            if not ds:
+                continue
+            # each element's moment in the bar, in divisions (keyed by the element: an lxml proxy's id() is not stable)
+            t, last, at = 0, 0, {}
+            for e in m:
+                if e.tag == 'direction':
+                    at[e] = t + int(e.findtext('offset') or 0)
+                elif e.tag in ('backup', 'forward'):
+                    t += int(e.findtext('duration')) * (1 if e.tag == 'forward' else -1)
+                elif e.tag == 'note':
+                    on = last if e.find('chord') is not None else t
+                    at[e] = on
+                    if e.find('chord') is None:
+                        last = t
+                        if e.find('grace') is None:
+                            t += int(e.findtext('duration') or 0)
+            for d in ds:
+                kind = d.find('direction-type/octave-shift').get('type')
+                stf = d.findtext('staff') or '1'
+                when = at[d]
+                notes = [e for e in m if e.tag == 'note' and e.find('chord') is None and e.find('rest') is None
+                         and (e.findtext('staff') or '1') == stf]
+                if kind == 'stop':
+                    cand = [e for e in notes if at[e] < when]
+                    tgt = cand[-1] if cand else None
+                else:
+                    tgt = next((e for e in notes if at[e] >= when), None)
+                if tgt is None:
+                    continue
+                m.remove(d)
+                off = d.find('offset')
+                if off is not None:
+                    d.remove(off)
+                m.insert(list(m).index(tgt), d)
+                n += 1
+    return n
+
+
+def _melisma_end(seq, k, line, with_last=False):
+    """seq: one voice's notes in order (dicts with on, dur, rest, lyrics); the end of the melisma that starts at k: the
+    end of the last note before the next note with a syllable on `line`, or a rest (with_last: and that note's index)"""
+    end, last = seq[k]['on'] + seq[k]['dur'], k
+    for j in range(k + 1, len(seq)):
+        x = seq[j]
+        if x['rest'] or line in x['lyrics'] or x['on'] > end:     # a gap: the voice stops (a chorded bar)
+            break
+        end, last = x['on'] + x['dur'], j
+        if line in x.get('stops', ()):                           # the line's explicit end
+            break
+    return (end, last) if with_last else end
+
+
+def extender_problems(notes_by_part, sung, disp, syl_holder, names):
+    """Every syllable with a melisma line (<extend>) in the file shown has one on the shown score, on the copy the
+    part reads (syl_holder), ending where the file's ends. Rebuilt from both files' notes, not from the drawing."""
+    # the shown score: every note's time, voice and printed lyric lines, by id
+    shown, seqs = {}, {}
+    for part in disp.findall('part'):
+        div, pos = 1, Fr(0)
+        for m in part.findall('measure'):
+            t, mx, last = pos, pos, pos
+            for e in m:
+                if e.tag == 'attributes' and e.find('divisions') is not None:
+                    div = int(e.findtext('divisions'))
+                elif e.tag in ('backup', 'forward'):
+                    t += Fr(int(e.findtext('duration')), div) * (1 if e.tag == 'forward' else -1)
+                elif e.tag == 'note':
+                    ch = e.find('chord') is not None
+                    on = last if ch else t
+                    d = Fr(0) if e.find('grace') is not None else Fr(int(e.findtext('duration') or 0), div)
+                    lys = {(l.get('number') or '1'): l for l in e.findall('lyric') if l.get('print-object') != 'no'
+                           and (l.findtext('text') or '').strip()}      # a bare <extend type="stop"> is no syllable
+                    rec = dict(on=on, dur=d, rest=e.find('rest') is not None, lyrics=lys, part=part.get('id'),
+                               voice=e.findtext('voice') or '1',
+                               stops={(l.get('number') or '1') for l in e.findall('lyric')
+                                      if l.find('extend') is not None and l.find('extend').get('type') == 'stop'})
+                    if e.get('id'):
+                        shown[e.get('id')] = rec
+                    if not ch and e.find('grace') is None:
+                        seqs.setdefault((part.get('id'), rec['voice']), []).append(rec)
+                        last = t
+                        t += d
+                mx = max(mx, t)
+            pos = mx
+    out, expected = [], []
+    for i in sung:
+        seq = [n for n in notes_by_part[i] if not n['chord'] and not n['grace']]
+        by = {}
+        for k, n in enumerate(seq):
+            by.setdefault(n['voice'], []).append(n)
+        for v, ns in by.items():
+            src = [dict(on=n['on'], dur=n['dur'], rest=n['rest'],
+                        lyrics={(l.get('number') or '1') for l in n['el'].findall('lyric')
+                                if (l.findtext('text') or '').strip()},
+                        stops={(l.get('number') or '1') for l in n['el'].findall('lyric')
+                               if l.find('extend') is not None and l.find('extend').get('type') == 'stop'}, n=n)
+                   for n in ns]
+            for k, r in enumerate(src):
+                n = r['n']
+                ly = next((l for l in n['el'].findall('lyric') if l.find('extend') is not None
+                           and l.find('extend').get('type') != 'stop' and l.get('print-object') != 'no'), None)
+                # a syllable written once for two staves (this part's copy unprinted, SKILL.md 7.7): the page draws
+                # its melisma line on the printed row the part reads, though the hidden copy carries no <extend>
+                hid = next((l for l in n['el'].findall('lyric') if l.get('print-object') == 'no'
+                            and (l.findtext('text') or '').strip()), None) if ly is None else None
+                if (ly is None and hid is None) or n['rest']:
+                    continue
+                want, lastk = _melisma_end(src, k, (ly if ly is not None else hid).get('number') or '1', True)
+                if want <= n['on'] + n['dur']:
+                    continue                       # a line under one note only: nothing to see
+                h = syl_holder.get((i, n['id']), n['id'])
+                expected.append((h, src[lastk]['n']['id'], f"{names[i]} bar {n['mi'] + 1} \"{(n['lyric'] or ('', ''))[1]}\""))
+                if ly is None:
+                    continue                       # drawn and checked on the engraving (fix_extenders)
+                rec = shown.get(h)
+                where = f"{names[i]} bar {n['mi'] + 1} \"{(n['lyric'] or ('', ''))[1]}\""
+                if rec is None:
+                    out.append(f'{where}: not on the shown score')
+                    continue
+                lys = [l for l in rec['lyrics'].values() if l.find('extend') is not None
+                       and l.find('extend').get('type') != 'stop']
+                if not lys:
+                    out.append(f'{where}: its melisma line is not shown')
+                    continue
+                sq = seqs[(rec['part'], rec['voice'])]
+                j = next(j for j, x in enumerate(sq) if x is rec) if any(x is rec for x in sq) else None
+                if j is None:
+                    continue
+                got = _melisma_end([dict(x, lyrics=set(x['lyrics'])) for x in sq], j,
+                                   lys[0].get('number') or '1')
+                if got != want:
+                    out.append(f'{where}: the shown line ends at quarter {float(got):g}, the file\'s at {float(want):g}')
+    return out, expected
+
+
+UNISON_OF = {}       # a lower part's note drawn as the upper part's notehead (a unison on a shared staff) -> that id
+
+
+def _glyph_right(root):
+    """Each music-font glyph defined in a Verovio SVG page -> its right edge in font units (largest x reached by the
+    path's points, the absolute and relative commands followed), so a notehead's right edge on the page is
+    translate-x + scale x that."""
+    S_ = '{http://www.w3.org/2000/svg}'
+    out = {}
+    for g in root.iter(S_ + 'g', S_ + 'symbol'):
+        gid = g.get('id') or ''
+        pth = g.find(S_ + 'path')
+        if not re.match(r'E[0-9A-F]{3}-', gid) or pth is None:
+            continue
+        x = y = 0.0
+        mx = 0.0
+        for cmd, args in re.findall(r'([MmLlHhVvCcSsQqTtZz])([^MmLlHhVvCcSsQqTtZz]*)', pth.get('d') or ''):
+            v = [float(a) for a in re.findall(r'-?\d+(?:\.\d+)?', args)]
+            step = {'M': 2, 'L': 2, 'T': 2, 'H': 1, 'V': 1, 'C': 6, 'S': 4, 'Q': 4, 'Z': 0}[cmd.upper()]
+            for k in range(0, len(v), step or 1) if step else ():
+                a = v[k:k + step]
+                if len(a) < step:
+                    break
+                rel = cmd.islower()
+                if cmd.upper() == 'H':
+                    x = x + a[0] if rel else a[0]
+                elif cmd.upper() == 'V':
+                    y = y + a[0] if rel else a[0]
+                else:
+                    ex, ey = a[-2], a[-1]
+                    x, y = (x + ex, y + ey) if rel else (ex, ey)
+                mx = max(mx, x)
+        out[gid] = mx
+    return out
+
+
+def head_right(note_g, glyphs):
+    """The right edge (page units) of a note's notehead in Verovio's SVG, or None."""
+    S_ = '{http://www.w3.org/2000/svg}'
+    best = None
+    for hd in note_g.iter(S_ + 'g'):
+        if hd.get('class') != 'notehead':
+            continue
+        for u in hd.iter(S_ + 'use'):
+            href = u.get('{http://www.w3.org/1999/xlink}href') or u.get('href') or ''
+            mt = re.search(r'translate\(([-\d.]+)[ ,]+[-\d.]+\)\s*scale\(([-\d.]+)', u.get('transform') or '')
+            w = glyphs.get(href.lstrip('#'))
+            if mt and w is not None:
+                r = float(mt.group(1)) + float(mt.group(2)) * w
+                best = r if best is None else max(best, r)
+    return best
+
+
+def extender_ends(svgs, expected):
+    """The check that every melisma line, read from the finished pages, ends at the right edge of its melisma's last
+    notehead (the engraving convention, chosen over lines running the length of the last note, 17 Dec
+    2026), or just short of a following word that starts before that edge. Lines whose last note is on a later system
+    are counted, not measured. Returns (measured, wrong list of (label, screen, off in page units), over a break)."""
+    S_ = '{http://www.w3.org/2000/svg}'
+    roots = [etree.fromstring(sv_.encode()) for sv_ in svgs]
+    glyphs = [_glyph_right(r) for r in roots]
+    by_id = {g.get('id'): (pi, g) for pi, r in enumerate(roots) for g in r.iter(S_ + 'g') if g.get('id')}
+
+    def up(g, cls):
+        while g is not None and g.get('class') != cls:
+            g = g.getparent()
+        return g
+    grouped = {}
+    for h, end_id, where in expected:
+        grouped.setdefault(UNISON_OF.get(h, h), []).append((UNISON_OF.get(end_id, end_id), where))
+    n, wrong, broken = 0, [], 0
+    for h, ends in grouped.items():
+        if h not in by_id:
+            continue
+        pi, ng = by_id[h]
+        syl = next((g for g in ng.iter(S_ + 'g') if g.get('class') == 'syl'), None)
+        if syl is None and ng.getparent() is not None and ng.getparent().get('class') == 'chord':
+            ng = ng.getparent()
+            syl = next((g for g in ng.iter(S_ + 'g') if g.get('class') == 'syl'), None)
+        tx = syl.find(S_ + 'text') if syl is not None else None
+        live = [(by_id[e][0], by_id[e][1]) for e, _ in ends if e in by_id]
+        if tx is None or not live:
+            continue
+        pe, eg = max(live, key=lambda pg: (pg[0], head_right(pg[1], glyphs[pg[0]]) or 0))
+        if pe != pi or up(eg, 'system') is not up(ng, 'system'):
+            broken += 1
+            continue
+        target = head_right(eg, glyphs[pe])
+        if target is None:
+            continue
+        x, y = float(tx.get('x')), float(tx.get('y'))
+        fs = max([float(f) for f in re.findall(r'font-size="(\d+(?:\.\d+)?)px"', etree.tostring(tx).decode())] or [405])
+        nxt = [float(t_.get('x')) for t_ in roots[pi].iter(S_ + 'text') if t_ is not tx and t_.get('y') == tx.get('y')
+               and float(t_.get('x')) > x and up(t_, 'system') is up(ng, 'system') and ''.join(t_.itertext()).strip()]
+        if nxt and min(nxt) - 0.3 * fs < target:
+            target = min(nxt) - 0.3 * fs
+        rects = [rc for rc in syl.findall(S_ + 'rect') if abs(float(rc.get('y')) - (y - 22 * fs / 405)) < 6 * fs / 405]
+        x0 = x + _lyric_width(''.join(tx.itertext()).strip(), fs) + 0.2 * fs
+        if not rects:
+            if target - x0 >= 0.15 * fs:
+                n += 1
+                wrong.append((ends[0][1], pi + 1, 'no line'))
+            continue
+        n += 1
+        end = max(float(rc.get('x')) + float(rc.get('width')) for rc in rects)
+        if abs(end - target) > 0.15 * fs:
+            wrong.append((ends[0][1], pi + 1, round(end - target)))
+    return n, wrong, broken
+
+
+def fix_extenders(svgs, expected):
+    """On the engraving itself: each melisma line the file has (expected: (note id of the printed syllable, id of the
+    melisma's last note, label)) runs from the end of its syllable to the right edge of that last note's notehead,
+    the engraving convention (to the end of the system when the note is on the next one; until 17 Dec 2026 it ran the
+    length of the last note, dropped for the convention), whatever Verovio drew (it leaves some lines out, and stops some at the notehead, a stub
+    under a word that already reaches it). Only where a following syllable on the same row starts before that end
+    does the line stop just short of it; those are returned as collisions. Returns the pages (SVG text), how many lines
+    were already right, how many were added or changed, the lines not on the picture, and the collisions
+    (label, page, x, y)."""
+    S_ = '{http://www.w3.org/2000/svg}'
+    roots = [etree.fromstring(sv_.encode()) for sv_ in svgs]
+    glyphs = [_glyph_right(r) for r in roots]
+    by_id = {}
+    for pi, r in enumerate(roots):
+        for g in r.iter(S_ + 'g'):
+            if g.get('id'):
+                by_id[g.get('id')] = (pi, g)
+
+    def up(g, cls):
+        while g is not None and g.get('class') != cls:
+            g = g.getparent()
+        return g
+
+    def xpos(g):
+        use = next(g.iter(S_ + 'use'), None)
+        mt = re.search(r'translate\(([-\d.]+)', use.get('transform') or '') if use is not None else None
+        return float(mt.group(1)) if mt else None
+
+    def barline_x(meas):
+        xs = [float(v) for b in meas.iter(S_ + 'g') if b.get('class') == 'barLine'
+              for pth in b.iter(S_ + 'path') for v in re.findall(r'M\s*([-\d.]+)', pth.get('d') or '')]
+        return max(xs) if xs else None
+
+    def note_end_x(eg, fs):
+        """where the last note's length ends on the page: before the next note or rest of its layer in its bar, else
+        the bar's end"""
+        lay = up(eg, 'layer')
+        head = eg if eg.getparent() is None or eg.getparent().get('class') != 'chord' else eg.getparent()
+        evs = [g for g in lay.iter(S_ + 'g') if g.get('class') in ('note', 'chord', 'rest', 'mRest', 'space')
+               and (g.get('class') != 'note' or g.getparent().get('class') != 'chord')] if lay is not None else []
+        k = next((j for j, g in enumerate(evs) if g is head), None)
+        if k is not None:
+            for g in evs[k + 1:]:
+                gx = xpos(g)
+                if gx is not None:
+                    return gx - 0.25 * fs
+        bx = barline_x(up(eg, 'measure'))
+        return (bx - 0.2 * fs) if bx is not None else None
+
+    def system_end_x(g, fs):
+        sy = up(g, 'system')
+        xs = [barline_x(m) for m in sy.iter(S_ + 'g') if m.get('class') == 'measure'] if sy is not None else []
+        xs = [v for v in xs if v is not None]
+        return max(xs) - 0.2 * fs if xs else None
+    right, changed_n, missing, changed, collide, nolen = 0, 0, [], set(), [], 0
+    # several parts reading one printed syllable (words written once): one line, as long as the longest melisma
+    grouped = {}
+    for h, end_id, where in expected:
+        h, end_id = UNISON_OF.get(h, h), UNISON_OF.get(end_id, end_id)
+        grouped.setdefault(h, []).append((end_id, where))
+    for h, ends in grouped.items():
+        where = ends[0][1] + (f' (and {len(ends) - 1} more reading it)' if len(ends) > 1 else '')
+        end_id = None
+        best = None
+        for e_id, _ in ends:
+            if e_id in by_id:
+                pe_, eg_ = by_id[e_id]
+                key = (pe_, xpos(eg_) or 0)
+                if best is None or key > best:
+                    best, end_id = key, e_id
+        end_id = end_id or ends[0][0]
+        if h not in by_id or end_id not in by_id:
+            missing.append(f'{where}: not on the engraving')
+            continue
+        pi, ng = by_id[h]
+        syl = next((g for g in ng.iter(S_ + 'g') if g.get('class') == 'syl'), None)
+        if syl is None and ng.getparent() is not None and ng.getparent().get('class') == 'chord':
+            ng = ng.getparent()                   # a chord's words hang on the chord
+            syl = next((g for g in ng.iter(S_ + 'g') if g.get('class') == 'syl'), None)
+        tx = syl.find(S_ + 'text') if syl is not None else None
+        if tx is None:
+            missing.append(f'{where}: no printed syllable')
+            continue
+        x, y = float(tx.get('x')), float(tx.get('y'))
+        fs = max([float(f) for f in re.findall(r'font-size="(\d+(?:\.\d+)?)px"', etree.tostring(tx).decode())] or [405])
+        x0 = x + _lyric_width(''.join(tx.itertext()).strip(), fs) + 0.2 * fs
+        pe, eg = by_id[end_id]
+        same = pe == pi and up(eg, 'system') is up(ng, 'system')
+        # the engraving convention (chosen 17 Dec 2026): the line ends at the right edge of the melisma's last
+        # notehead, not the length of that note; over a system break, at the system's end
+        xe = (head_right(eg, glyphs[pe]) or note_end_x(eg, fs)) if same else system_end_x(ng, fs)
+        if xe is None:
+            missing.append(f'{where}: its last note has no place on the engraving')
+            continue
+        # a following syllable on the same row that starts before that end: the line stops short of it
+        nxt = [float(t_.get('x')) for t_ in roots[pi].iter(S_ + 'text') if t_ is not tx and t_.get('y') == tx.get('y')
+               and float(t_.get('x')) > x and up(t_, 'system') is up(ng, 'system')
+               and ''.join(t_.itertext()).strip()]          # an empty text (a bare line end) is no word
+        if nxt and min(nxt) - 0.3 * fs < xe:
+            # a word on the next note starts a little left of it: the line simply stops short of it. A word starting
+            # well before the next note (over the held note itself, a staggered entry) is a collision, listed
+            if min(nxt) < xe + 0.25 * fs - 0.8 * fs:
+                collide.append((where, pi, x, y))
+            xe = min(nxt) - 0.3 * fs
+        ext = [rc for rc in syl.findall(S_ + 'rect') if abs(float(rc.get('y')) - (y - 22 * fs / 405)) < 6 * fs / 405]
+        if xe - x0 < 0.15 * fs:
+            nolen += 1                             # the word is as long as its note: no line to see
+            if ext:                                # no length to show: Verovio's stub goes
+                for rc in ext:
+                    syl.remove(rc)
+                changed.add(pi)
+            continue
+        if ext:
+            rc = max(ext, key=lambda r_: float(r_.get('x')) + float(r_.get('width')))
+            if abs(float(rc.get('x')) + float(rc.get('width')) - xe) <= 0.15 * fs:
+                right += 1
+                continue
+            rc.set('width', f'{xe - float(rc.get("x")):.0f}')
+        else:
+            etree.SubElement(syl, S_ + 'rect', x=f'{x0:.0f}', y=f'{y - 22 * fs / 405:.0f}',
+                             height=f'{22 * fs / 405:.0f}', width=f'{xe - x0:.0f}')
+        changed_n += 1
+        changed.add(pi)
+    out = [etree.tostring(r).decode() if pi in changed else sv_ for pi, (r, sv_) in enumerate(zip(roots, svgs))]
+    return out, right, changed_n, missing, collide, nolen
 
 
 def mark_accidentals(root):
@@ -505,7 +964,8 @@ def mark_accidentals(root):
                 p = n.find('pitch')
                 if p is None:
                     continue
-                st, octv = p.findtext('step'), p.findtext('octave')
+                # an accidental holds on its own staff only (a piano RH E-natural does not touch the LH's E-flat)
+                st, octv = p.findtext('step'), (n.findtext('staff') or '1', p.findtext('octave'))
                 alt = int(float(p.findtext('alter') or 0))
                 held = any(x.get('type') == 'stop' for x in n.findall('tie'))
                 have = n.find('accidental')
@@ -795,6 +1255,23 @@ def dtw_offset(A, S, band):
     return off
 
 
+class Nominal:
+    """Score seconds -> audio seconds before there is audio (--proof and --stills with no mp3): the same
+    seconds, at the tempo marks as written from the first downbeat, every fermata its written length."""
+    breaks = so = np.zeros(0)
+
+    def __init__(self, end):
+        self.dur = self.last_audio = end              # the last notes stay lit to the end of the last bar
+        self.cum, self.steps, self.hand = np.zeros(1), [], set()
+
+    def __call__(self, s):
+        return np.asarray(s, float)
+
+    def report(self, bar_at, label):
+        print(f'\n{label}\n   timing: nominal, the score\'s tempo marks as written (no audio); still times are '
+              f'score seconds from the first downbeat, fermatas not held; {self.dur:.1f} s in all')
+
+
 class Timing:
     """Score seconds -> audio seconds.
 
@@ -970,6 +1447,180 @@ class Timing:
 
 # ----------------------------------------------------------------------------- rendering
 
+# note symbols typed in words ("Prayerfully (\u2669 = ca. 48)"): the text font has none and drew a box; SMuFL metronome
+# glyphs from the music font (installed by install_smufl_font) instead, a dot after one as the metronome dot
+MET = {'\u2669': '\uECA5', '\u266A': '\uECA7', '\U0001D15D': '\uECA2', '\U0001D15E': '\uECA3',
+       '\U0001D15F': '\uECA5', '\U0001D160': '\uECA7', '\U0001D161': '\uECA9'}
+
+
+def met_glyphs(root):
+    """In the MEI's tempo marks and directions, put each note symbol in a <rend glyph.auth="smufl"> as its SMuFL
+    glyph (a "." right after it as the metronome dot). Returns how many."""
+    M = '{http://www.music-encoding.org/ns/mei}'
+    pat = re.compile('([' + ''.join(MET) + '])(\\.?)')
+    n = 0
+
+    def pieces(txt):
+        out, at = [], 0
+        for mt in pat.finditer(txt):
+            out.append(txt[at:mt.start()])
+            out.append(MET[mt.group(1)] + ('\uECB7' if mt.group(2) else ''))
+            at = mt.end()
+        out.append(txt[at:])
+        return out            # text, glyph, text, glyph, ..., text
+
+    def rend(g):
+        r = etree.Element(M + 'rend', {'glyph.auth': 'smufl'})     # Verovio draws it in the music font
+        r.text = g
+        return r
+    for top in list(root.iter(M + 'tempo')) + list(root.iter(M + 'dir')):
+        for el in [top] + list(top.iter()):
+            if el is not top and el.tag not in (M + 'rend', M + 'lb'):
+                continue
+            # the element's own text, then each child's tail
+            if el.text and pat.search(el.text):
+                ps = pieces(el.text)
+                el.text = ps[0]
+                for j in range(1, len(ps), 2):
+                    r = rend(ps[j])
+                    r.tail = ps[j + 1]
+                    el.insert((j - 1) // 2, r)
+                    n += 1
+            for ch in list(el):
+                if ch.tail and pat.search(ch.tail):
+                    ps = pieces(ch.tail)
+                    ch.tail = ps[0]
+                    at = list(el).index(ch) + 1
+                    for j in range(1, len(ps), 2):
+                        r = rend(ps[j])
+                        r.tail = ps[j + 1]
+                        el.insert(at, r)
+                        at += 1
+                        n += 1
+    return n
+
+
+class Pinned:
+    """A Timing with pins: measured (score seconds in played order, audio seconds) moments. Between two pins the
+    map is a straight line, so the moments between fall in proportion; before the first pin and after the last,
+    the fit (holds and anchors included) shifted to meet them. Every pass of a repeat is its own stretch of played
+    order, so each is pinned on its own (SKILL.md Step 10, "Every pass of a repeat is timed on its own"). Everything else (the audio, the report) is the fit's."""
+
+    def __init__(self, base, pins):
+        object.__setattr__(self, 'base', base)
+        object.__setattr__(self, 'ps', np.array([p[0] for p in pins], float))
+        object.__setattr__(self, 'pa', np.array([p[1] for p in pins], float))
+        object.__setattr__(self, 'labels', [p[2] for p in pins])
+
+    def __getattr__(self, k):
+        return getattr(self.base, k)
+
+    def __setattr__(self, k, v):
+        setattr(self.base, k, v)
+
+    def __call__(self, s):
+        s = np.asarray(s, float)
+        b = self.base(s)
+        lo = b + (self.pa[0] - float(self.base(self.ps[0])))
+        hi = b + (self.pa[-1] - float(self.base(self.ps[-1])))
+        return np.where(s < self.ps[0], lo, np.where(s > self.ps[-1], hi, np.interp(s, self.ps, self.pa)))
+
+    def report(self, bar_at, label, seg=15.0):
+        # the fit's report, run on the pinned map: its checks against the pitch alignment and the onsets then
+        # measure the lights as drawn, not the fit the pins override
+        type(self.base).report(self, bar_at, label, seg)
+        d = self.pa - np.asarray(self.base(self.ps), float)
+        k = int(np.argmax(np.abs(d)))
+        print(f'   pinned: {len(self.ps)} moments from {self.pa[0]:.2f} s to {self.pa[-1]:.2f} s override the fit there '
+              f'(largest difference from it {1000 * d[k]:+.0f} ms, at {self.labels[k]}); between pins the lights '
+              f'move in proportion')
+
+
+def load_score_all(path):
+    """stem_vs_score.load_score, with the tempo marks of every part: a mark written on a lower part only (a soloist's
+    staff, the descants above it resting) was not read, and a piece timed at 120 ran 64 s instead of 139 s. Where
+    two parts mark one moment, the first part's mark stands. A file whose marks are all on its first part reads as
+    before."""
+    import xml.etree.ElementTree as ET_
+    phr, bars, tempos = load_score(path)
+    root = ET_.parse(path).getroot()
+    marks = []                                    # (part index, time, bpm)
+    for pi, part in enumerate(root.findall('part')):
+        div, pos = 1, 0.0
+        for m in part.findall('measure'):
+            t, mx = pos, pos
+            for e in m:
+                if e.tag == 'attributes' and e.find('divisions') is not None:
+                    div = int(e.findtext('divisions'))
+                elif e.tag in ('direction', 'sound'):
+                    sd = e if e.tag == 'sound' else e.find('sound')
+                    if sd is not None and sd.get('tempo'):
+                        off = e.findtext('offset')
+                        marks.append((pi, t + (int(off) / div if off else 0.0), float(sd.get('tempo'))))
+                elif e.tag == 'backup':
+                    t -= int(e.findtext('duration')) / div
+                elif e.tag == 'forward':
+                    t += int(e.findtext('duration')) / div
+                elif e.tag == 'note' and e.find('grace') is None and e.find('chord') is None:
+                    t += int(e.findtext('duration') or 0) / div
+                mx = max(mx, t)
+            pos = mx
+    first = {round(b, 6) for pi, b, _ in marks if pi == 0}
+    extra = {}
+    for pi, b, v in marks:
+        if pi and round(b, 6) not in first:
+            extra.setdefault(round(b, 6), (b, v))
+    if not extra:
+        return phr, bars, tempos
+    # load_score's own list without the default it put at the start, then the other parts' marks, then that rule
+    own = tempos[1:] if 0.0 not in first and tempos and tempos[0][0] == 0.0 else tempos
+    out = sorted(own + list(extra.values()), key=lambda bt: bt[0])
+    if out[0][0] > 0.0:
+        out.insert(0, (0.0, out[0][1]))
+    return phr, bars, out
+
+
+def no_chord_harms(disp, mei_root):
+    """A chord symbol of kind "none" (N.C.) comes through Verovio as its root alone ("C"): write its own text into
+    the MEI <harm> at the same bar, staff and beat. Returns (how many, those with no <harm> found there)."""
+    M = '{http://www.music-encoding.org/ns/mei}'
+    want, base = {}, 0
+    for part in disp.findall('part'):
+        nst, div, bt = 1, 1, 4
+        for m in part.findall('measure'):
+            t = 0
+            for e in m:
+                if e.tag == 'attributes':
+                    if e.find('divisions') is not None:
+                        div = int(e.findtext('divisions'))
+                    if e.find('staves') is not None:
+                        nst = int(e.findtext('staves'))
+                    if e.find('time/beat-type') is not None:
+                        bt = int(e.findtext('time/beat-type'))
+                elif e.tag in ('backup', 'forward'):
+                    t += int(e.findtext('duration')) * (1 if e.tag == 'forward' else -1)
+                elif e.tag == 'note' and e.find('chord') is None and e.find('grace') is None:
+                    t += int(e.findtext('duration') or 0)
+                elif e.tag == 'harmony' and (e.findtext('kind') or '').strip() == 'none':
+                    q = (t + int(e.findtext('offset') or 0)) / div
+                    key = (m.get('number'), base + int(e.findtext('staff') or 1), round(q * bt / 4 + 1, 2))
+                    want[key] = (e.find('kind').get('text') or 'N.C.')
+        base += nst
+    done = set()
+    for ms in mei_root.iter(M + 'measure'):
+        for h in ms.iter(M + 'harm'):
+            try:
+                key = (ms.get('n'), int((h.get('staff') or '1').split()[0]), round(float(h.get('tstamp') or 1), 2))
+            except ValueError:
+                continue
+            if key in want:
+                for ch in list(h):
+                    h.remove(ch)
+                h.text = want[key]
+                done.add(key)
+    return len(done), [f'bar {k[0]}' for k in want if k not in done]
+
+
 def install_smufl_font():
     """cairosvg ignores @font-face, so Verovio's text glyphs (the note in a metronome mark,
     chord-symbol accidentals) print as boxes unless Leipzig is installed for fontconfig
@@ -1071,6 +1722,7 @@ class Page:
         mx, my = (float(v) for v in re.findall(r'-?[\d.]+', pm.get('transform'))[:2])
         notes, syls, rests = [], [], []
         self.ctrl, self.ctrl_g = ctrl, []
+        self.kxy, self.mxy = (kx, ky), (mx, my)
         for g in root.iter(ns + 'g'):
             c = cls(g)
             if 'note' in c and g.get('id') in owners:
@@ -1079,7 +1731,8 @@ class Page:
                 rests.append(g)
             elif 'syl' in c:
                 syls.append(g)
-            elif {'tie', 'slur', 'fermata', 'dir', 'dynam', 'hairpin'} & set(c):
+            elif {'tie', 'slur', 'fermata', 'dir', 'dynam', 'hairpin'} & set(c) or (
+                    g.get('id') in ctrl and not {'note', 'rest', 'mRest', 'chord', 'syl', 'measure', 'staff', 'layer'} & set(c)):
                 # a tie or slur carried over a system break is drawn again at the next system's
                 # start with no id, naming the original in a class "id-<its id>"
                 cid = g.get('id') or next((x[3:] for x in c if x.startswith('id-')), None)
@@ -1271,6 +1924,73 @@ class Page:
         self.lights = Lights(self)
         self.ready = True
 
+    def grey_leaks(self, view, img, owners):
+        """Dark ink inside a staff that is grey in this part's own view (none of its notes or rests the part's), other
+        than what is black by design there (staff lines, barlines, clefs, key and time signatures, bracket, labels,
+        tempo and rehearsal marks):
+        [(system, staff, pixels)]. Rebuilt from which part owns each note, not from the painting."""
+        ns = '{http://www.w3.org/2000/svg}'
+        cls = lambda e: (e.get('class') or '').split()
+        kx, ky = self.kxy
+        mx, my = self.mxy
+        grey_staves = []
+        for si, sy in enumerate(g for g in self.root.iter(ns + 'g') if 'system' in cls(g)):
+            byn = {}
+            for st in (g for g in sy.iter(ns + 'g') if 'staff' in cls(g)):
+                ys = [float(v) for pth in st.findall(ns + 'path') for v in re.findall(r'M\s*[-\d.]+\s+([-\d.]+)', pth.get('d') or '')]
+                xs = [float(v) for pth in st.findall(ns + 'path') for v in re.findall(r'[ML]\s*([-\d.]+)', pth.get('d') or '')]
+                own = any(view in owners.get(n.get('id'), ()) for n in st.iter(ns + 'g')
+                          if {'note', 'rest', 'mRest'} & set(cls(n)) and n.get('id'))
+                if ys and xs:
+                    k = (round(min(ys)), round(max(ys)))
+                    e = byn.setdefault(k, [min(xs), max(xs), False])
+                    e[0], e[1], e[2] = min(e[0], min(xs)), max(e[1], max(xs)), e[2] or own
+            for k, (x0, x1, own) in byn.items():
+                if not own:
+                    grey_staves.append((si, k, x0, x1))
+        if not grey_staves:
+            return []
+        # what may be black there: the staff's own frame
+        top = self.root
+        saved = []
+        for g in top.iter(ns + 'g'):
+            saved.append((g, g.get('visibility')))
+        top.set('visibility', 'hidden')
+        for g in top.iter(ns + 'g'):
+            c = cls(g)
+            if {'staff', 'barLine', 'grpSym', 'label', 'labelAbbr', 'tempo', 'reh'} & set(c):   # tempo, marks: everyone's
+                g.set('visibility', 'visible')
+            if {'layer', 'syl', 'verse', 'ledgerLines'} & set(c):
+                g.set('visibility', 'hidden')
+            if 'system' in c:                      # the line joining the staves at the system's left
+                for pth in g.findall(ns + 'path'):
+                    saved.append((pth, pth.get('visibility')))
+                    pth.set('visibility', 'visible')
+        frame = render_png(etree.tostring(top), self.W, self.H)
+        for g, v in saved:
+            if v is None:
+                g.attrib.pop('visibility', None)
+            else:
+                g.set('visibility', v)
+        top.attrib.pop('visibility', None)
+        allowed = frame.min(2) < 200
+        from scipy.ndimage import binary_dilation
+        allowed = binary_dilation(allowed, iterations=2)
+        bg, ink = THEME['bg'].astype(float), THEME['ink'].astype(float)
+        a = np.abs(img.astype(float) - bg).max(2) / max(1.0, np.abs(ink - bg).max())
+        dark = (a > 0.75) & ~allowed
+        out = []
+        sp = 180.0 * ky
+        for si, (ya, yb), x0, x1 in grey_staves:
+            # the staff itself and half a space round it: words hanging below the staff above (a part's own, black)
+            # stay outside
+            r0, r1 = int((ya + my) * ky - 0.6 * sp), int((yb + my) * ky + 0.6 * sp)
+            c0, c1 = int((x0 + mx) * kx), int((x1 + mx) * kx)
+            n = int(dark[max(0, r0):r1, max(0, c0):c1].sum())
+            if n > 25:
+                out.append((si + 1, round((ya + my) * ky), n))
+        return out
+
     def render_base(self, view, owners, syl_holder, colours):
         ns = '{http://www.w3.org/2000/svg}'
         cls = lambda e: (e.get('class') or '').split()
@@ -1286,18 +2006,46 @@ class Page:
                     paint(g, THEME['grey'])
             for g in self.root.iter(ns + 'g'):
                 c = cls(g)
-                if 'chord' in c or 'beam' in c:
+                # a tuplet's bracket and number sit in its own group, outside any note: black with its notes too
+                if 'chord' in c or 'beam' in c or 'tuplet' in c:
                     ids = [n.get('id') for n in g.iter(ns + 'g') if 'note' in cls(n)]
-                    if any(view in owners.get(i, ()) for i in ids):
-                        paint(g, '#000000')
+                    paint(g, '#000000' if any(view in owners.get(i, ()) for i in ids) else THEME['grey'])
                 elif ({'note', 'rest', 'mRest'} & set(c)) and g.get('id'):
                     paint(g, '#000000' if view in owners.get(g.get('id'), ()) else THEME['grey'])
             for cid, g in self.ctrl_g:
                 paint(g, '#000000' if view in self.ctrl[cid][3] else THEME['grey'])
+            for st in self.root.iter(ns + 'g'):           # ledger lines go with their staff's notes
+                if 'staff' in cls(st):
+                    own = any(view in owners.get(n.get('id'), ()) for n in st.iter(ns + 'g')
+                              if {'note', 'rest', 'mRest'} & set(cls(n)) and n.get('id'))
+                    for lg in st.iter(ns + 'g'):
+                        if 'ledgerLines' in cls(lg):
+                            paint(lg, '#000000' if own else THEME['grey'])
             for kind, key, g in self.elems:
                 if kind in ('syl', 'sylx'):
                     k0 = key.split('#')[0]
                     paint(g, '#000000' if (view, k0) in syl_readers(syl_holder, k0) else THEME['grey'])
+            # check, tuplet marks: a tuplet's bracket and number take the colour of its notes (black where any is this
+            # part's), read back as the colour each one inherits on the painted page
+            def inherited(e):
+                while e is not None:
+                    if e.get('color'):
+                        return e.get('color')
+                    e = e.getparent()
+                return '#000000'
+            n_t = bad_t = 0
+            for g in self.root.iter(ns + 'g'):
+                if {'tupletBracket', 'tupletNum'} & set(cls(g)):
+                    tg = g.getparent()
+                    while tg is not None and 'tuplet' not in cls(tg):
+                        tg = tg.getparent()
+                    ids = [x.get('id') for x in (tg.iter(ns + 'g') if tg is not None else ()) if 'note' in cls(x)]
+                    want = '#000000' if any(view in owners.get(i, ()) for i in ids) else THEME['grey']
+                    n_t += 1
+                    bad_t += inherited(g) != want
+            if n_t:
+                print(f'   check, tuplet marks ({self.names[view]}): {n_t} bracket(s)/number(s) on this screen, '
+                      + (f'{bad_t} NOT in the colour of their notes' if bad_t else 'each in the colour of its notes'))
         img = render_png(etree.tostring(self.root), self.W, self.H).copy()
         # the engraving is black, grey and white: drop cairosvg's coloured subpixel text fringes,
         # which a lit syllable's unclaimed edge pixels would otherwise show as blue and orange
@@ -1546,7 +2294,7 @@ def use_display(path, root, parts, names, notes_by_part, tempos):
     tmp = tempfile.NamedTemporaryFile(suffix='.musicxml', delete=False)
     tmp.write(etree.tostring(droot))
     tmp.close()
-    _p, _b, dtempos = load_score(tmp.name)
+    _p, _b, dtempos = load_score_all(tmp.name)
     os.unlink(tmp.name)
     if [(round(b, 3), q) for b, q in dtempos] != [(round(b, 3), q) for b, q in tempos]:
         sys.exit(f'--display: tempo marks differ ({dtempos} against {tempos}); the lights would not follow the audio')
@@ -1579,7 +2327,10 @@ def use_display(path, root, parts, names, notes_by_part, tempos):
 
 def play_order(part):
     """The bars in the order they are played: repeat signs (with times="n") and first/second
-    endings unrolled. D.C., D.S. and codas are not followed (a warning says so)."""
+    endings unrolled, and the jumps the file's <sound> marks: dalsegno / dacapo at the end of their bar
+    (back to the bar with the matching segno, or bar 1), then tocoda at the end of its bar (on to the bar with
+    the matching coda) and fine, both only after that jump. On the way back no repeat is taken again and of
+    a set of endings only the last is played (the usual reading of D.S. / D.C. al Coda / al Fine)."""
     ms = part.findall('measure')
     n = len(ms)
     fwd, bwd, times, end_nums, end_stop = [False] * n, [False] * n, [2] * n, [None] * n, [False] * n
@@ -1596,13 +2347,26 @@ def play_order(part):
                     end_nums[i] = [int(x) for x in re.findall(r'\d+', en.get('number') or '1')]
                 if en.get('type') in ('stop', 'discontinue'):
                     end_stop[i] = True
-    if any(s_.get('dacapo') or s_.get('dalsegno') or s_.get('tocoda') for s_ in part.iter('sound')):
-        print('warning: D.C., D.S. or a coda in the score is not followed; only repeat signs are')
-    order, i, start, passno, done = [], 0, 0, 1, {}
+    snd = [{k: v for s_ in m.iter('sound') for k, v in s_.attrib.items()} for m in ms]
+    segno = {d['segno']: i for i, d in enumerate(snd) if 'segno' in d}
+    coda = {d['coda']: i for i, d in enumerate(snd) if 'coda' in d}
+    # an ending is the last of its set when no other ending starts right after it stops
+    last_end = [False] * n
+    for i in range(n):
+        if end_nums[i] is not None:
+            j = i
+            while j < n - 1 and not end_stop[j]:
+                j += 1
+            last_end[i] = not (j + 1 < n and end_nums[j + 1] is not None)
+    unread = [f'bar {ms[i].get("number")}: {k}={d[k]}' for i, d in enumerate(snd) for k in ('dalsegno', 'tocoda')
+              if k in d and d[k] not in (segno if k == 'dalsegno' else coda)]
+    if unread:
+        print('warning: a jump with no matching segno or coda in the file is not followed: ' + '; '.join(unread))
+    order, i, start, passno, done, back = [], 0, 0, 1, {}, False
     while i < n and len(order) < 20 * n:
         if fwd[i] and start != i:
             start, passno = i, 1
-        if end_nums[i] is not None and passno not in end_nums[i]:
+        if end_nums[i] is not None and (passno not in end_nums[i] if not back else not last_end[i]):
             j = i
             while j < n - 1 and not end_stop[j]:
                 j += 1
@@ -1611,11 +2375,23 @@ def play_order(part):
         order.append(i)
         if bwd[i]:
             k = done.get(i, 1)
-            if k < times[i]:
+            if k < times[i] and not back:
                 done[i] = k + 1
                 passno = k + 1
                 i = start
                 continue
+        d = snd[i]
+        if not back and ('dacapo' in d or d.get('dalsegno') in segno):
+            back = True
+            i = start = segno[d['dalsegno']] if 'dalsegno' in d else 0
+            continue
+        if back and d.get('tocoda') in coda:
+            back = False                           # past the coda the music reads on, repeats and all
+            i = start = coda[d['tocoda']]
+            passno = 1
+            continue
+        if back and 'fine' in d:
+            break
         i += 1
     return order
 
@@ -1689,10 +2465,15 @@ def closed_display(droot, src_names, src_notes, sung):
     staff_parts = {}
     for j, nm in enumerate(dnames):
         flat = ' '.join(nm.lower().split())
-        hit = [i for i, sn in enumerate(src_names) if ' '.join(sn.lower().split()) in flat]
-        # a name found inside a longer one ("Tenor 1" in "Tenor 1 Tenor 2") is not also its own
-        hit = [i for i in hit if not any(i != k and src_names[i].lower() in src_names[k].lower()
-                                         and k in hit for k in hit)] or hit
+        # each part name where it stands as whole words ("Tenor I" is not in "Tenor II"); one that stands only inside
+        # another part's name ("Tenor" inside "Tenor 1") is not its own. "Tenor I / Tenor II" is both
+        spans = {}
+        for i, sn in enumerate(src_names):
+            pat = r'(?<![\w])' + re.escape(' '.join(sn.lower().split())) + r'(?![\w])'
+            spans[i] = [(mt.start(), mt.end()) for mt in re.finditer(pat, flat)]
+        hit = [i for i, sp in spans.items() if any(
+            not any(k != i and a0 <= b0 and b1 <= a1 and (a0, a1) != (b0, b1) for k in spans for a0, a1 in spans[k])
+            for b0, b1 in sp)]
         staff_parts[j] = sorted(hit)
     at, rests, syls = set(), set(), set()
     at_dur = {}
@@ -1731,6 +2512,9 @@ def closed_display(droot, src_names, src_notes, sung):
                         el = etree.SubElement(spp, tag)
                     el.text = val
                 dnames[j] = ' '.join(src_names[i] for i in sp)
+    lost = sorted(set(sung) - {i for sp in staff_parts.values() for i in sp})
+    print('check, staves named: ' + ('every sung part is on a shown staff' if not lost else
+          'sung parts on no shown staff (by the staves\' names): ' + ', '.join(src_names[i] for i in lost)))
     owners, fall, split = {}, 0, 0
     for j, ns_ in enumerate(dnotes):
         sp = [i for i in staff_parts[j] if i in sung]
@@ -1959,6 +2743,8 @@ class Tee:
 def title_of(a):
     """What the mp3 names share before their ' - ', and the output folder."""
     names = [os.path.basename(m) for m in a.mp3s]
+    if not names:                       # no audio yet: the score's file name, beside the score
+        return os.path.splitext(os.path.basename(a.score))[0], a.out or os.path.dirname(os.path.abspath(a.score))
     title = os.path.commonprefix(names).split(' - ')[0].strip() or os.path.splitext(os.path.basename(a.score))[0]
     return title, a.out or os.path.dirname(os.path.abspath(a.mp3s[0]))
 
@@ -2048,7 +2834,7 @@ def run_parallel(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('score')
-    ap.add_argument('mp3s', nargs='+')
+    ap.add_argument('mp3s', nargs='*', help='none: --proof and --stills only, timed by the tempo marks')
     ap.add_argument('-o', '--out', help='folder for the mp4s (default: beside each mp3)')
     ap.add_argument('--part', action='append', default=[], help='"Section in the mp3 name=part name in the score"')
     ap.add_argument('--staves', help='pairs sharing a staff, e.g. "Tenor 1+Tenor 2,Baritone+Bass"')
@@ -2060,10 +2846,19 @@ def main():
     ap.add_argument('--jobs', type=int, default=0,
                     help='mp3s rendered at once, each in its own process (default: one per CPU core)')
     ap.add_argument('--lead', type=float, default=1.0, help='turn the page up to this many s early')
+    ap.add_argument('--lane', action='append', default=[],
+                    help='"Section Division=upper|lower", e.g. "Tenor 1 1a=upper": the mp3 "(Tenor 1) 1a predominant" lights '
+                         'only the top note where its part divides into a chord (lower: the bottom note); the other is grey')
     ap.add_argument('--anchor', action='append', default=[],
-                    help='BAR=M:SS.ss: the audio time of that bar\'s downbeat, measured by hand (from a stem\'s '
-                         'first onset after a fermata, say); overrules the fitted hold of the stretch it falls in, '
-                         'or, away from a fermata, starts a new stretch at that bar')
+                    help='BAR=M:SS.ss (BAR@PASS=M:SS.ss for a bar played more than once): the audio time of that '
+                         'bar\'s downbeat, measured by hand (from a stem\'s first onset after a fermata, say); '
+                         'overrules the fitted hold of the stretch it falls in, or, away from a fermata, starts a '
+                         'new stretch at that bar')
+    ap.add_argument('--pin', action='append', default=[],
+                    help='BAR+BEAT@PASS=M:SS.ss: the audio time of a moment, BEAT quarters into the bar (0, 1.5, '
+                         '2/3), on the PASS-th time the bar is played (@PASS may be left out only for a bar played '
+                         'once). Between pins the lights move in proportion; every pass of a repeat is its own')
+    ap.add_argument('--pins', help='a JSON list of [bar, beat, pass, seconds] pins, as --pin')
     ap.add_argument('--crf', type=int, default=20)
     ap.add_argument('--swing', type=float, default=0.0,
                     help='swung eighths: where an offbeat eighth sounds, as a fraction of the beat '
@@ -2085,11 +2880,15 @@ def main():
     ap.add_argument('--no-lyrics', action='store_true', help='the score videos only: no lyric sheet')
     ap.add_argument('--lyrics-only', action='store_true', help='the lyric sheet and its videos only (after the '
                     'plan changes): the timing is fitted as usual, the score videos are not remade')
+    ap.add_argument('--view', action='append', default=[],
+                    help='with no mp3: also this part\'s own view for --stills (as its predominant video shows it)')
     ap.add_argument('--child', action='store_true', help=argparse.SUPPRESS)
     a = ap.parse_args()
-    if not (a.child or a.stills or a.clip):
+    if not a.mp3s and not (a.proof or a.stills) or not a.mp3s and (a.clip or a.lyrics_only or a.anchor):
+        sys.exit('with no mp3, only --proof and --stills run (no --clip, --lyrics-only or --anchor)')
+    if not (a.child or a.stills or a.clip or not a.mp3s):
         checks_file(a)
-    lyric_plan = None if (a.no_lyrics or a.stills or a.clip) else lyric_gate(a)
+    lyric_plan = None if (a.no_lyrics or a.stills or a.clip or not a.mp3s) else lyric_gate(a)
     if len(a.mp3s) > 1 and a.jobs != 1 and not a.stills:
         sys.exit(run_parallel(a))
     set_theme(a.dark)
@@ -2114,7 +2913,7 @@ def main():
     tmp = tempfile.NamedTemporaryFile(suffix='.musicxml', delete=False)
     tmp.write(etree.tostring(root))
     tmp.close()
-    _phr, bars, tempos = load_score(tmp.name)
+    _phr, bars, tempos = load_score_all(tmp.name)
     os.unlink(tmp.name)
     src_parts, src_notes, src_starts = parts, notes_by_part, starts
     k = mark_tuplets(root)
@@ -2253,6 +3052,26 @@ def main():
                 evs[0]['el'].find('rest').set('measure', 'yes')
     if not closed:
         disp, owners, syl_holder = display_score(root, parts, notes_by_part, pairs, sung)
+        # words printed once for two staves (SKILL.md 7.7): a part whose own syllable is hidden (print-object="no")
+        # reads the printed one facing it, the same word at the same moment on another staff, and lights it
+        hid = {n['id'] for ns_ in notes_by_part for n in ns_
+               if n['lyric'] and any(ly.get('print-object') == 'no' for ly in n['el'].findall('lyric'))}
+        shown_at = {}
+        for i_, ns_ in enumerate(notes_by_part):
+            for n in ns_:
+                if n['lyric'] and n['id'] not in hid:
+                    shown_at.setdefault((n['mi'], n['on'], re.sub(r"[^\w']", '', n['lyric'][1]).lower()), n['id'])
+        by_id = {n['id']: n for ns_ in notes_by_part for n in ns_}
+        reread = 0
+        for (i_, nid), h in list(syl_holder.items()):
+            if h in hid and nid in by_id:
+                n = by_id[nid]
+                hit = shown_at.get((n['mi'], n['on'], re.sub(r"[^\w']", '', n['lyric'][1] if n['lyric'] else '').lower()))
+                if hit is not None:
+                    syl_holder[(i_, nid)] = hit
+                    reread += 1
+        if reread:
+            print(f'words printed once: {reread} hidden syllables read from the printed row facing them')
         d_all = [n for ns_ in notes_by_part for n in ns_]
         pair_of = {x: pr for pr in pairs for x in pr}
         staff_pid = {i: (f'PX{pair_of[i][0]}' if i in pair_of else parts[i].get('id')) for i in range(len(parts))}
@@ -2286,6 +3105,25 @@ def main():
         print('staves: ' + ('open score' if not pairs else
                             ', '.join(f'{names[u_]} + {names[l_]}' for u_, l_ in pairs)))
     index_syl_holder(syl_holder)
+    ext_expected = []
+    if closed:
+        # a closed display file given ready-made: its own melisma lines (it is the page) are checked on the engraving
+        # (a hidden copy, words written once, reads the printed syllable at its moment: SKILL.md 7.7)
+        norm_ = lambda n: re.sub(r"[^\w']", '', n['lyric'][1]).lower() if n['lyric'] else ''
+        shown_ = {}
+        for j, ns_ in enumerate(dnotes):
+            for n in ns_:
+                if n['lyric'] and any(l.get('print-object') != 'no' for l in n['el'].findall('lyric')):
+                    shown_.setdefault((n['mi'], n['on'], norm_(n)), n['id'])
+        held_ = {(j, n['id']): shown_[(n['mi'], n['on'], norm_(n))] for j, ns_ in enumerate(dnotes) for n in ns_
+                 if n['lyric'] and (n['mi'], n['on'], norm_(n)) in shown_}
+        _, ext_expected = extender_problems(dnotes, {j for j, ns_ in enumerate(dnotes) if any(n['lyric'] for n in ns_)},
+                                            disp, held_, [' '.join(n_.split()) for n_ in dnames])
+    else:
+        bad, ext_expected = extender_problems(notes_by_part, sung, disp, syl_holder, names)
+        print('check, extenders: ' + (f'{len(bad)} printed melisma line(s) missing or ending elsewhere on the shown '
+                                      'score:\n   ' + '\n   '.join(bad[:20]) if bad else
+                                      'every melisma line of the file is on the shown score, ending where it ends'))
 
     # each sung part's pulse: the coarsest note value that 95% of the bars it sings keep to
     # (every note starting and lasting a whole number of them; tuplets aside). A piece in
@@ -2355,6 +3193,9 @@ def main():
     k = mark_accidentals(disp)
     print('check, accidentals: ' + (f'{k} the file leaves to the reader, written out for the video' if k else
                                      'the file writes every one the page needs'))
+    k = anchor_octave_shifts(disp)
+    if k:
+        print(f'octave lines: {k} start/stop marks moved onto the note they belong to, for Verovio')
     # every lyric line stops where its melisma does (SKILL.md 7.6): verify.py's check 14, on what is shown
     dsp = {sp.get('id'): (sp.findtext('part-name') or sp.get('id')).strip() for sp in disp.iter('score-part')}
     # which notes sing words of their own: the open score whose words are shown (a closed display file
@@ -2385,6 +3226,12 @@ def main():
     _rm = etree.fromstring(base_mei.encode())
     for vv in _rm.iter('{http://www.music-encoding.org/ns/mei}verse'):
         vv.set('type', 'vn' + (vv.get('n') or '1'))
+    k, bad_nc = no_chord_harms(disp, _rm)
+    print('check, chord symbols: ' + (f'{k} "N.C." drawn as printed' if k else 'no "N.C."') +
+          (f'; NOT matched to a drawn symbol: {bad_nc}' if bad_nc else ''))
+    k = met_glyphs(_rm)
+    if k:
+        print(f'note symbols in words (\u2669 and the like): {k}, drawn from the music font')
     base_mei = etree.tostring(_rm).decode()
     above = {(n_.get('id'), ly.get('number') or '1') for n_ in disp.iter('note') for ly in n_.findall('lyric')
              if ly.get('placement') == 'above' and n_.get('id')}
@@ -2403,13 +3250,65 @@ def main():
         print(f'words above the staff: {k_} syllables, as printed')
     layouts = {}
 
-    def layout(view):
+    # --lane: a divided part with a track per division (SKILL.md Step 10): in a chord of that part holding two or
+    # more pitches the "upper" video lights only its top note and the "lower" video only its bottom note; the other
+    # notes (with their ties) are drawn as not this singer's, grey and never lit. Where the part sings one note,
+    # every lane lights it. The view is cached per (part, lane), so the two videos get their own screens.
+    lane_map = {}
+    for spec in a.lane:
+        k_, _, v_ = spec.rpartition('=')
+        if v_.strip().lower() not in ('upper', 'lower') or not k_.strip():
+            sys.exit(f'--lane {spec!r}: "<section and suffix as in the mp3 name>=upper|lower", e.g. "Tenor 1 1a=upper"')
+        lane_map[k_.strip().lower()] = v_.strip().lower()
+    note_at = {n['id']: (n['mi'], n['rel'], n['midi']) for ns_ in (dnotes if closed else notes_by_part) for n in ns_
+               if not n['rest'] and not n['grace'] and n['midi'] is not None}
+    lane_cache = {}
+    numbers_d = [m.get('number') for m in src_parts[0].findall('measure')]
+
+    def lane_of(mp3):
+        """'upper' / 'lower' for an mp3 named as a division of a section ('(Tenor 1) 1a predominant') listed in --lane"""
+        if not mp3 or not lane_map:
+            return None
+        m_ = re.search(r' - \((.+?)\) (\S+) (?:predominant-left|predominant|part-left)', os.path.basename(mp3))
+        if not m_:
+            return None
+        for k_ in (f'{m_.group(1)} {m_.group(2)}', f'{m_.group(1)}{m_.group(2)}'):
+            if k_.lower() in lane_map:
+                return lane_map[k_.lower()]
+        return None
+
+    def lane_chords(view, lane):
+        """(ids of view's divided-chord notes that are not this lane's, [(bar index, this lane's id, other ids)])"""
+        if (view, lane) not in lane_cache:
+            groups = {}
+            for nid, ps in owners.items():
+                if view in ps and nid in note_at:
+                    mi_, rel_, m_ = note_at[nid]
+                    groups.setdefault((mi_, rel_), []).append((m_, nid))
+            other, chords = set(), []
+            for (mi_, rel_), g in sorted(groups.items()):
+                if len({m_ for m_, _ in g}) > 1:
+                    keep = max(m_ for m_, _ in g) if lane == 'upper' else min(m_ for m_, _ in g)
+                    oth = {nid for m_, nid in g if m_ != keep}
+                    other |= oth
+                    chords.append((mi_, next(nid for m_, nid in g if m_ == keep), sorted(oth)))
+            lane_cache[(view, lane)] = (other, chords)
+        return lane_cache[(view, lane)]
+
+    def owners_for(view, lane):
+        if not lane:
+            return owners
+        other = lane_chords(view, lane)[0]
+        return {nid: (ps - {view} if nid in other else ps) for nid, ps in owners.items()}
+
+    def layout(view, lane=None):
         """The screens for one view. Staves empty for a whole system are hidden, as in a printed
         score (Verovio does this for MEI with <scoreDef optimize="true">, not for MusicXML, and
         keeps the note ids); in one part's own video its staff is never hidden, so its rests
         stay on screen to be lit."""
-        if view in layouts:
-            return layouts[view]
+        if (view, lane) in layouts:
+            return layouts[(view, lane)]
+        owners = owners_for(view, lane)          # --lane: the other notes of this part's divided chords are not its own
         _SYL_SVG.clear()
         mei = base_mei
         if not a.no_condense:
@@ -2437,6 +3336,32 @@ def main():
         t.setOptions(opts)
         if not t.loadData(mei):
             sys.exit('verovio could not re-read the score as MEI')
+        if not a.no_condense:
+            # a rehearsal mark or tempo on a staff that is hidden on its system (empty there) is drawn at the system's
+            # first bar (a TTBB+solo's marks B and D over an empty Solo staff): put it on the first staff with a note
+            # in its bar, which is never hidden, and engrave again; marks on a staff that is shown stay where they are
+            M, X = '{http://www.music-encoding.org/ns/mei}', '{http://www.w3.org/XML/1998/namespace}id'
+            drawn = set(re.findall(r'<g id="([^"]+)" class="staff', ''.join(
+                t.renderToSVG(p_) for p_ in range(1, t.getPageCount() + 1))))
+            r2, moved = etree.fromstring(mei.encode()), 0
+            for ce in list(r2.iter(M + 'reh')) + list(r2.iter(M + 'tempo')):
+                ms_ = ce.getparent()
+                if ms_ is None or ms_.tag != M + 'measure':
+                    continue
+                st_ = {st.get('n'): st for st in ms_.findall(M + 'staff')}
+                own = st_.get((ce.get('staff') or '1').split()[0])
+                if own is None or own.get(X) in drawn:
+                    continue
+                busy = [n_ for n_, st in st_.items() if st.find('.//' + M + 'note') is not None
+                        or st.find('.//' + M + 'chord') is not None]
+                if busy:
+                    ce.set('staff', busy[0])
+                    moved += 1
+            if moved:
+                mei = etree.tostring(r2).decode()
+                t = verovio.toolkit()
+                t.setOptions(opts)
+                t.loadData(mei)
         # whose each tie and slur is: from the notes the MEI says it starts and ends on (the SVG
         # keeps the MEI ids). A tie is its notes' part's; a slur starting or ending on a chord
         # that two parts share is both parts'
@@ -2485,7 +3410,60 @@ def main():
             for e in rr.iter(M + tag):
                 own = set().union(*[staff_own.get(n_, set()) for n_ in (e.get('staff') or '').split()])
                 ctrl[e.get(X)] = (tag, '', '', own)
-        pages = [Page(t.renderToSVG(p), W, H, owners, syl_holder, colours, [view], names, int(band * 0.62),
+        # every other mark of a staff (arpeggios, pedal marks, ornaments, octave lines, glissandi, breath marks, chord
+        # symbols ...): its notes' parts, else its staff's, so it is grey with them in a part's own video (an arpeggio
+        # stayed black on a grey piano). Rehearsal marks and tempo are everyone's
+        for ms_ in rr.iter(M + 'measure'):
+            for e in ms_:
+                if not isinstance(e.tag, str) or e.get(X) in ctrl or e.tag in (M + 'staff', M + 'reh', M + 'tempo'):
+                    continue
+                refs = [r_.lstrip('#') for a_ in ('startid', 'endid', 'plist') for r_ in (e.get(a_) or '').split()]
+                ids_ = [i_ for r_ in refs for i_ in chord_of.get(r_, [r_])]
+                own = set().union(*[owners.get(i_, set()) for i_ in ids_]) if ids_ else set()
+                if not own:
+                    own = set().union(*[staff_own.get(n_, set()) for n_ in (e.get('staff') or '').split()])
+                ctrl[e.get(X)] = (e.tag.split('}')[1], '', '', own)
+        svgs = [t.renderToSVG(p) for p in range(1, t.getPageCount() + 1)]
+        if ext_expected:
+            svgs, n_dr, n_add, n_miss, coll, n_nl = fix_extenders(svgs, ext_expected)
+            # the check: every line, read back from the finished pages, ends at its last notehead (or short of
+            # a listed collision)
+            _, n_ok, n_bad, n_miss2, _, _ = fix_extenders(svgs, ext_expected)
+            print(f'check, extenders drawn ({"every part" if view == "all" else names[view]}): {len(ext_expected)} melisma '
+                  f'line(s) of the file on {n_dr + n_add + n_nl + len(n_miss)} printed syllable(s); Verovio had {n_dr} right, '
+                  f'{n_add} drawn or set to end at their last notehead, {n_nl} with no length left after the word; '
+                  f'read back: {n_ok} right, {n_bad} wrong' +
+                  (f'; NOT on the picture: ' + '; '.join(n_miss[:12]) if n_miss else '') +
+                  (f'; stopped short of the next word (collisions): ' + '; '.join(
+                      f'{c[0]} (screen {c[1] + 1})' for c in coll) if coll else ''))
+            n_m, e_bad, n_br = extender_ends(svgs, ext_expected)
+            print(f'check, extender ends ({"every part" if view == "all" else names[view]}): {n_m} line(s) measured, '
+                  + (f'{len(e_bad)} NOT ending at their last notehead: ' + '; '.join(
+                      f'{w_} (screen {s_}, {o_})' for w_, s_, o_ in e_bad[:12]) if e_bad else
+                     'each ends at its last notehead') + f'; {n_br} run over a system break')
+        # a screen whose systems run past its bottom edge loses its lowest staves (seven voices and a keyboard at the
+        # default staff size cut the LH off, and nothing said so): ink in the bottom 1% of a screen, where the margin
+        # should be, stops the run
+        cut = []
+        for p_, sv_ in enumerate(svgs):
+            im = render_png(sv_.encode(), W // 4, H // 4)
+            if (im[-max(2, H // 400):] < 128).any():
+                cut.append(p_ + 1)
+        if cut:
+            sys.exit(f'screens {cut} of the {"all-parts" if view == "all" else names[view]} view run off the bottom: '
+                     f'try a smaller --staff-px (now {a.staff_px:.0f})')
+        if view != 'all':
+            # a part's own video shows its staff in every bar, so a resting singer sees the rests go by (a
+            # deletion once let it be hidden as an empty staff where the page prints only a soloist's)
+            M_, X_ = '{http://www.music-encoding.org/ns/mei}', '{http://www.w3.org/XML/1998/namespace}id'
+            rr_ = etree.fromstring(mei.encode())
+            sd_ = next((d for d in rr_.iter(M_ + 'staffDef') if d.get(X_) == staff_pid.get(view)), None)
+            drawn_ = set(re.findall(r'<g id="([^"]+)" class="staff', ''.join(svgs)))
+            gone = [ms_.get('n') for ms_ in rr_.iter(M_ + 'measure') for st in ms_.findall(M_ + 'staff')
+                    if sd_ is not None and st.get('n') == sd_.get('n') and st.get(X_) not in drawn_]
+            if sd_ is None or gone:
+                sys.exit(f'{names[view]}\'s own view does not show its staff in bars {gone[:12] or "(staff not found)"}')
+        pages = [Page(svgs[p - 1], W, H, owners, syl_holder, colours, [view], names, int(band * 0.62),
                       x_q, bar_end, ctrl)
                  for p in range(1, t.getPageCount() + 1)]
         bar_page = {}                            # which screen each written bar is on
@@ -2498,8 +3476,8 @@ def main():
         nud = sum(p_.nudged for p_ in pages)
         if nud:
             print(f'   {nud} syllables moved right to clear the word before them on their line')
-        layouts[view] = (pages, bar_page, ctrl)
-        return layouts[view]
+        layouts[(view, lane)] = (pages, bar_page, ctrl)
+        return layouts[(view, lane)]
 
     jobs = []
     for mp3 in a.mp3s:
@@ -2509,12 +3487,90 @@ def main():
         out_dir = a.out or os.path.dirname(os.path.abspath(mp3))
         base = os.path.splitext(os.path.basename(mp3))[0]
         jobs.append((mp3, 'all' if f is None else f, os.path.join(out_dir, base)))
+    if not a.mp3s:                 # no audio yet: the all-parts view, and each --view part's own
+        title, out_dir = title_of(a)
+        jobs.append((None, 'all', os.path.join(out_dir, f'{title} - nominal')))
+        for v in a.view:
+            f = featured_of(f'{title} - ({v}) predominant.mp3', names, part_map)
+            if f not in sung:
+                sys.exit(f'--view {v}: {names[f]} has no lyrics in the score')
+            jobs.append((None, f, os.path.join(out_dir, f'{title} - ({v}) nominal')))
 
     numbers = [m.get('number') for m in src_parts[0].findall('measure')]
     bar_sec = [(usec(us), numbers[mi]) for mi, us in ubars]
 
+    def clock(t):
+        mm, _, ss = str(t).rpartition(':')
+        return (float(mm) * 60 if mm else 0.0) + float(ss)
+
+    def moment_sec(spec, what):
+        """'BAR', 'BAR@PASS', 'BAR+BEAT' or 'BAR+BEAT@PASS' -> score seconds in played order. A bar played more
+        than once must name its pass: each pass of a repeat (or of a D.S./D.C. return) is timed on its own, and a
+        bare bar number silently meant the first pass (SKILL.md Step 10, "Every pass of a repeat is timed on its own")."""
+        m_ = re.fullmatch(r'\s*([^+@\s]+)\s*(?:\+\s*([0-9./]+))?\s*(?:@\s*(\d+))?\s*', spec)
+        if not m_:
+            sys.exit(f'{what}: cannot read {spec!r} (BAR, BAR+BEAT, BAR@PASS or BAR+BEAT@PASS)')
+        num, beat, pas = m_.group(1), m_.group(2), m_.group(3)
+        mis = [i for i, n_ in enumerate(numbers) if str(n_) == num]
+        if not mis:
+            sys.exit(f'{what}: no bar {num}')
+        mi = mis[0]
+        plays = occ.get(mi, [])
+        if not plays:
+            sys.exit(f'{what}: bar {num} is never played (a skipped ending?)')
+        if pas is None and len(plays) > 1:
+            sys.exit(f'{what}: bar {num} is played {len(plays)} times; name the pass ({num}@1 .. {num}@{len(plays)}): '
+                     f'every pass is timed on its own')
+        k = int(pas or 1)
+        if not 1 <= k <= len(plays):
+            sys.exit(f'{what}: bar {num} is played {len(plays)} time(s), not {k}')
+        q = Fr(beat).limit_denominator(96) if beat else Fr(0)
+        if not 0 <= q < blen[mi]:
+            sys.exit(f'{what}: beat {beat} is outside bar {num} ({float(blen[mi]):g} quarters)')
+        return float(usec(plays[k - 1] + q))
+
+    # pins: moments with measured audio times; between two pins the lights move in proportion
+    pin_specs = [(p_.split('=', 1)[0].strip(), clock(p_.split('=', 1)[1]), f'--pin {p_}') for p_ in a.pin]
+    if a.pins:
+        for row in json.load(open(a.pins)):
+            bar_, beat_, pas_, sec_ = row
+            pin_specs.append((f'{bar_}+{beat_}@{pas_}', float(sec_), f'--pins {os.path.basename(a.pins)} {row}'))
+    pins = sorted((moment_sec(sp, what), t_, sp) for sp, t_, what in pin_specs)
+    for (s1_, t1_, sp1), (s2_, t2_, sp2) in zip(pins, pins[1:]):
+        if s2_ - s1_ < 1e-6:
+            sys.exit(f'pins {sp1} and {sp2} name the same moment')
+        if t2_ - t1_ < 0.02:
+            sys.exit(f'pins {sp1} at {t1_:.3f} s and {sp2} at {t2_:.3f} s: the later moment must come at least 20 ms '
+                     f'after the earlier one')
+    # each pass of a repeated stretch: pinned or not (a warning when some passes are and others are not)
+    rep = [(mi, k_) for mi, plays in occ.items() if len(plays) > 1 for k_ in range(len(plays))]
+    if rep:
+        def pass_span(mi, k_):
+            s0_ = float(usec(occ[mi][k_]))
+            return s0_, float(usec(occ[mi][k_] + blen[mi]))
+        pinned = {(mi, k_) for mi, k_ in rep
+                  if any(pass_span(mi, k_)[0] - 1e-6 <= s_ < pass_span(mi, k_)[1] - 1e-6 for s_, _, _ in pins)}
+        bars_rep = sorted({mi for mi, _ in rep})
+        summary = []
+        for mi in bars_rep:
+            got = [k_ + 1 for k_ in range(len(occ[mi])) if (mi, k_) in pinned]
+            summary.append((numbers[mi], len(occ[mi]), got))
+        if a.mp3s:
+            if not pins:
+                print(f'warning: {len(bars_rep)} written bars are played more than once and no pass is pinned: their '
+                      f'passes are timed by the fit alone (SKILL.md Step 10, "Every pass of a repeat is timed on its own": measure and pin every pass)')
+            else:
+                half = [f'bar {n_} passes {g}' for n_, cnt, g in summary if g and len(g) < cnt]
+                none = [str(n_) for n_, cnt, g in summary if not g]
+                print(f'pins: {len(pins)}; repeated bars pinned in every pass: '
+                      f'{sum(1 for n_, cnt, g in summary if len(g) == cnt)} of {len(summary)}')
+                if half:
+                    print('warning: repeated bars pinned in some passes only: ' + '; '.join(half))
+                if none and any(g for _, _, g in summary):
+                    print('warning: repeated bars with no pin in any pass: ' + ', '.join(none))
+
     def lyric_videos(T, view, mp3, stem):
-        """The lyric sheet's two videos for this mp3 (16:9 and iPad), lit by this video's timing: every
+        """The lyric sheet's video for this mp3 (16:9), lit by this video's timing: every
         syllable of every part, at every time its bar is played; the last ones held, as the score video's
         are, until the sound stops."""
         import lyric_sheet
@@ -2532,12 +3588,17 @@ def main():
                 sys.exit(f'lyric sheet: no part {names[view]!r} in {LS.plan["lyrics"]}')
         lbars = [(float(T(s0)), n_) for s0, n_ in bar_sec]
         lyric_sheet.video(LS, lw, lbars, mp3, stem + ', lyrics.mp4', featured=feat, crf=a.crf)
-        lyric_sheet.video(LS, lw, lbars, mp3, stem + ', lyrics, iPad.mp4', featured=feat, crf=a.crf,
-                          shape='ipad')
 
     for mp3, view, stem in jobs:
+        lane = lane_of(mp3) if view != 'all' else None
+        lane_other = lane_chords(view, lane)[0] if lane else set()
+        if lane:
+            ch_ = lane_chords(view, lane)[1]
+            print(f'lane: {os.path.basename(mp3)} lights the {lane} note of {names[view]}\'s divided chords '
+                  f'({len(ch_)} chords, bars {", ".join(sorted({str(numbers_d[mi_]) for mi_, _, _ in ch_}, key=lambda x: int(x) if x.isdigit() else 0))}); '
+                  f'the other note is grey')
         if not a.lyrics_only:
-            pages, bar_page, ctrl = layout(view)
+            pages, bar_page, ctrl = layout(view, lane)
         if a.proof and view == 'all' and not a.lyrics_only:
             from PIL import Image
             os.makedirs(a.proof, exist_ok=True)
@@ -2548,18 +3609,18 @@ def main():
                 fn = os.path.join(a.proof, f'screen {p_ + 1} bars {nums[bars[0]]}-{nums[bars[-1]]}.png')
                 Image.fromarray(pages[p_].base['all']).save(fn)
                 print(f'   proof screen: {os.path.basename(fn)}')
-        ref, why = timing_source(mp3)
-        T = Timing(ref, pitched, first_score, breaks)
+        if mp3 is None and not a.stills:
+            continue                     # no audio: the proof screens were the whole job
+        ref, why = timing_source(mp3) if mp3 else (None, '')
+        T = Timing(ref, pitched, first_score, breaks) if mp3 else \
+            Nominal(float(usec(ubars[-1][1] + blen[ubars[-1][0]])))
         # hand-measured downbeats overrule the fit for the stretch between fermatas that holds them:
         # where the pitch alignment has too little to hold on to (a repeated piano figure, held
         # chords, few onsets) the fitted hold can come out seconds wrong, and even negative
         for an in a.anchor:
             num, t = an.split('=', 1)
-            mm, _, ss = t.rpartition(':')
-            t_audio = (float(mm) * 60 if mm else 0.0) + float(ss)
-            s0 = next((s0 for s0, n_ in bar_sec if str(n_) == num.strip()), None)
-            if s0 is None:
-                sys.exit(f'--anchor {an}: no bar {num}')
+            t_audio = clock(t)
+            s0 = moment_sec(num.strip(), f'--anchor {an}')
             j = int(np.searchsorted(T.breaks, s0, side='right'))
             # an anchor that is not at the start of its stretch starts a stretch of its own there:
             # playback can lose time with no fermata to show for it (a TTBB with piano ran 0.37 s
@@ -2581,11 +3642,15 @@ def main():
         for j in range(1, len(T.cum)):
             lo_ = T.breaks[j - 1]
             hi_ = T.breaks[j] if j < len(T.breaks) else np.inf
-            if not ((T.so >= lo_) & (T.so < hi_)).any():
+            if float(lo_) in T.hand:
+                continue                          # a hand anchor stands (a piano-only last bar was undone here)
+            if not ((T.so >= lo_ - 2e-3) & (T.so < hi_)).any():     # onsets are rounded to the ms
                 T.cum[j] = T.cum[j - 1]
         T.steps = [float(v) for v in np.diff(T.cum)]
         if ref != mp3:
             T.x = decode(mp3)                            # the audio check below is against this mp3
+        if pins and mp3:
+            T = Pinned(T, pins)
         def bar_at(t_audio):
             # the bar whose downbeat the lights reach by then: through every hold and anchor, not the
             # straight line (which put an anchor at bar 2 down as "bar 1", one at 153 as "bar 156")
@@ -2594,7 +3659,7 @@ def main():
                 if float(T(s0)) <= t_audio + 1e-3:
                     cur = num
             return cur
-        T.report(bar_at, f'{os.path.basename(mp3)} -> {"every part" if view == "all" else names[view]}')
+        T.report(bar_at, f'{os.path.basename(mp3 or "no mp3")} -> {"every part" if view == "all" else names[view]}')
         if why:
             print(f'   {why}')
         if a.lyrics_only:
@@ -2636,11 +3701,11 @@ def main():
         score_end = max(w[2] for tb in (note_s, rest_s) for ws in tb.values() for w in ws)
         tie_s = {}
         for cid, (tag, st, en, ps) in ctrl.items():
-            if tag == 'tie':
+            if tag == 'tie' and not ({st, en} & lane_other):
                 tie_s[cid] = [w for nid in (st, en) for w in note_s.get(nid, []) if w[0] in ps]
         for kind, table in (('note', note_s), ('syl', syl_s), ('rest', rest_s), ('tie', tie_s)):
             for nid, ws in table.items():
-                if (kind, nid) not in page_of:
+                if (kind, nid) not in page_of or kind == 'note' and nid in lane_other:
                     continue
                 for pi_, gk in page_of[(kind, nid)]:
                     for part, s0, s1, q0, q1, mi in ws:
@@ -2694,7 +3759,13 @@ def main():
             for tv in a.stills.split(','):
                 tv = float(tv)
                 path = f'{stem} @{tv:.0f}s.png'
-                Image.fromarray(compose(frame_at(tv))).save(path)
+                os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+                fr_ = compose(frame_at(tv))
+                Image.fromarray(fr_).save(path)
+                if view != 'all':
+                    lk = pages[page_at(tv)].grey_leaks(view, fr_, pages[page_at(tv)].args[0])
+                    print(f'   check, grey staves: ' + ('no dark ink in a staff that is grey in this view' if not lk else
+                          'dark ink in grey staves: ' + '; '.join(f'system {a_}, staff at y {b_} px: {c_} px' for a_, b_, c_ in lk)))
                 print(f'   still: {path}')
             continue
 

@@ -20,6 +20,8 @@ completeness.json (paths relative to it):
         {"page": 1, "staves": ["RH", "LH"], "bars": [1, 3]}, ...
       ],
       "pages": [1, 11],                            # optional: the pages that are the score, when the PDF has more
+      "one_line": ["Drum"],                        # optional: staves of one line (left out of the staff finder's count)
+      "footer_below": 690,                         # optional: text below this y (pt) is an order stamp: not compared
       "marks": "marks.tsv",                        # a scan: every mark printed, typed from the page (see below)
       "marks_typed": true,                         # a vector PDF whose notation is outlines, not glyphs: marks.tsv too
       "staff_threshold": {"8": 170},               # a pale scan: the staff finder's darkness threshold (default 150)
@@ -122,7 +124,7 @@ def xml_facts(root):
     # a hairpin's closed end, where its two lines meet: a crescendo's start, a diminuendo's stop. The page's hairpins are
     # found by that point, so a diminuendo running over a system break is on the next system (2026-11-14)
     wedge_closed, open_dim = collections.Counter(), {}
-    open_any, wedge_spans = {}, []   # every hairpin (start bar, stop bar, kind), for one typed again past a system break
+    open_any, wedge_spans = {}, []   # every hairpin (start bar, stop bar, kind, part, staff), for one typed again past a system break
     lyric_words, other_text = [], []
     lyr = collections.Counter()  # (part id, bar) -> syllables sung there
     verses = collections.defaultdict(list)  # (part id, verse number) -> [(bar, text)] in order
@@ -132,6 +134,8 @@ def xml_facts(root):
                    # tied into, not under a slur or a word's extender: a melisma's later notes have none)
     last = 0
     for c in root.iter('credit-words'): other_text.append(c.text or '')
+    for t in ('glissando', 'slide'):     # "gliss." printed along the line
+        for e in root.iter(t): other_text.append(e.text or '')
     for t in ('work-title', 'movement-title', 'creator', 'rights'):
         for e in root.iter(t): other_text.append(e.text or '')
     for pid, (name, _) in parts.items(): other_text.append(name)
@@ -170,7 +174,7 @@ def xml_facts(root):
                                 b_ = open_dim.pop((pid, staff, d.get('number', '1')), None)
                                 if b_ is not None: wedge_closed[num] += 1
                                 st_ = open_any.pop((pid, staff, d.get('number', '1')), None)
-                                if st_: wedge_spans.append((st_[0], num, st_[1]))
+                                if st_: wedge_spans.append((st_[0], num, st_[1], pid, staff))
                             elif d.tag == 'words' and (d.text or '').strip():
                                 marks[num].append((pid, staff, 'words', d.text.strip())); other_text.append(d.text)
                             elif d.tag == 'rehearsal':
@@ -217,7 +221,11 @@ def xml_facts(root):
                             for k in a:
                                 kind = {'strong-accent': 'marcato', 'breath-mark': 'breath'}.get(k.tag, k.tag)
                                 if kind in MARK_KINDS:
-                                    marks[num].append((pid, staff, kind, '')); onsets[num].append((pid, staff, kind, on))
+                                    # the voice is part of the moment: two voices of one staff each print their own mark
+                                    # at the same moment (an accent above the upper voice and one below the lower),
+                                    # while parts sharing a staff in unison still count once (2026-12-16)
+                                    marks[num].append((pid, staff, kind, ''))
+                                    onsets[num].append((pid, staff, kind, (on, el.findtext('voice') or '1')))
                         for d in n.iter('dynamics'):
                             for k in d: marks[num].append((pid, staff, 'dyn', k.tag))
                     for ly in el.findall('lyric'):
@@ -294,7 +302,7 @@ PUA_TEXT = {0xED60: '♭', 0xED61: '♮', 0xED62: '♯', 0xED63: '♯♯', 0xED6
 PUA_TEXT_FONT = {('BravuraText', 0xF4DE): '♯'}   # a small sharp: outline drawn from the embedded font, 2026-11-14
 # fonts whose glyphs are notation, not words: skipped here (their marks are counted by glyphs_vector where it can)
 # Metrico: Dorico's font for rhythm equations (swing marks); the figures are not compared yet
-NOTATION_FONTS = SMUFL_FONTS + ('Opus', 'Helsinki', 'Maestro', 'Sonata', 'Petrucci', 'Metrico')
+NOTATION_FONTS = SMUFL_FONTS + ('Opus', 'Helsinki', 'Maestro', 'Sonata', 'Petrucci', 'Metrico', 'AloisenNew')
 
 
 # Sibelius's chord-symbol font (Opus Chords) sets suffix letters and accidentals as its own glyphs, which come back
@@ -446,16 +454,19 @@ def band_lines_vector(pdf, syllables=frozenset(), pages=None, tokens=None):
 # Helsinki fonts come back through the Mac Roman table ("\u0153" = 0xCF), so they are encoded back to Mac Roman.
 # A code not in these tables is reported, never passed over: an unseen dynamic must not hide.
 LEGACY_MAIN = {   # the main music font (Opus, OpusStd, HelsinkiStd)
-    'mark': {0x55: 'fermata', 0x75: 'fermata', 0x3E: 'accent', 0x5E: 'marcato', 0x2E: 'staccato'},
-    'ignore': {0x22, 0x2C, 0x23, 0x26, 0x32, 0x34, 0x3F, 0x4A, 0x52, 0x6A, 0x72, 0x62, 0x6E, 0x77, 0xB7, 0xC5, 0xCE,
-               0xCF, 0xC0, 0xE4, 0xEE, 0xFA}}   # caesura, breath, accidentals, clefs, time digits, flags, heads, rests
+    'mark': {0x55: 'fermata', 0x75: 'fermata', 0x3E: 'accent', 0x5E: 'marcato', 0x2E: 'staccato', 0x2D: 'tenuto'},
+    'ignore': {0x22, 0x2C, 0x23, 0xDC, 0x26, 0x32, 0x34, 0x3F, 0x4A, 0x52, 0x6A, 0x72, 0x62, 0x6E, 0x77, 0xB7, 0xC5, 0xCE,
+               0xCF, 0xC0, 0xE4, 0xEE, 0xFA}}   # caesura, breath, accidentals (0xDC double sharp), clefs, time digits, flags, heads, rests
 LEGACY_MAESTRO = {
-    'dyn': {0x66: 'f', 0x50: 'mp', 0x46: 'mf', 0xC4: 'ff', 0xA7: 'sfz'},
+    'dyn': {0x66: 'f', 0x50: 'mp', 0x46: 'mf', 0xC4: 'ff', 0xA7: 'sfz', 0x70: 'p'},
     'mark': {0x55: 'fermata', 0x75: 'fermata', 0x3E: 'accent', 0x2D: 'tenuto'},
     'both': {0xF9: ('accent', 'staccato'), 0xDF: ('accent', 'staccato')},   # stacked in one glyph, above / below
     'dot': {0x2E},     # a staccato over or under its head, or an augmentation dot to its right
     'ignore': {0x22, 0x23, 0x26, 0x33, 0x34, 0x3F, 0x43, 0x4A, 0x4E, 0x56, 0x62, 0x6A, 0x6E, 0x72, 0x77, 0x7E, 0xB7,
-               0xBA, 0xBE, 0xCE, 0xCF, 0xE4, 0xEE, 0xFA}}   # also: the clef's 8, a bracketed natural, a trill line, tremolo
+               0xBA, 0xBE, 0xCE, 0xCF, 0xE4, 0xEE, 0xFA,
+               0x2B, 0x52, 0x8B, 0xC5, 0x32, 0x2C, 0xDE, 0x68, 0x25}}
+    # also: the clef's 8, a bracketed natural, a trill line, tremolo; chord-symbol "+", 16th flag down, percussion
+    # clef, 16th rest, time digit 2, breath mark, coda, metronome half note, segno (music_fonts.py, 2026-12-16)
 LEGACY_HEADS = {0xCF, 0xFA, 0x77, 0xC0}
 DYN_LETTERS = set('pmfszrn')
 
@@ -472,6 +483,7 @@ def legacy_family(font):
     """'main', 'special', 'text', 'maestro', or None for a font these tables do not cover"""
     f = font.split('+')[-1]
     if f.startswith('Maestro') and 'Times' not in f and 'Text' not in f and 'Percussion' not in f and 'Wide' not in f: return 'maestro'
+    if f in ('Petrucci', 'PetrucciStd'): return 'maestro'     # Finale's older font, same layout (accent '>' seen)
     for fam in ('Opus', 'Helsinki'):
         if f.startswith(fam):
             rest = f[len(fam):]
@@ -495,15 +507,24 @@ def join_runs(chars):
     return [c for j, c in enumerate(chars) if head[j] == j]
 
 
+def fonts_on(page):
+    """the fonts drawing an augmentation dot as its own glyph (OpusSpecial 0xAA in older Opus exports). Where none does
+    (an Opus export through Acrobat Distiller draws both kinds of dot as main-font 0x2E), 0x2E is read by place."""
+    return {c['fontname'] for c in page.chars if (ord(c['text'][0]) if c['text'] else 0) in (0xF0AA, 0xAA)}
+
+
 def glyphs_vector(pdf, unknown=None):
     """[(page, y, kind)] for dynamics (a run of letters is one), fermatas, articulations, and hairpins, from SMuFL
     fonts and the Sibelius/Finale fonts in the tables above; None if no music font it reads is used, so nothing was
     counted. A legacy-font code not in the tables goes to `unknown` as (page, x, y, font, code)."""
     import pdfplumber
+    import music_fonts
+    mf = music_fonts.Fonts(pdf)
     out, known = [], False
     with pdfplumber.open(pdf) as d:
         for pi, p in enumerate(d.pages, 1):
             dyn, letters, dots, heads = [], [], [], []
+            aa_dots = bool(fonts_on(p))   # augmentation dots drawn as OpusSpecial 0xAA on this page
             # a glyph struck twice at one spot (a faux bold) is one glyph
             for c in p.dedupe_chars().chars:
                 if not c['text']: continue
@@ -513,6 +534,20 @@ def glyphs_vector(pdf, unknown=None):
                     if cp in SMUFL_FERMATA: out.append((pi, c['top'], 'fermata'))
                     elif cp in SMUFL_ARTIC: out.append((pi, c['top'], SMUFL_ARTIC[cp]))
                     if cp in SMUFL_DYN_RANGE: dyn.append(c)
+                    continue
+                if music_fonts.family(c['fontname']) == 'aloisen':    # Overture: read by symbol (music_fonts.py)
+                    known = True
+                    s = mf.symbol(c['fontname'], c['text'])
+                    if s is None:
+                        if unknown is not None:
+                            unknown.append((pi, c['x0'], c['top'], c['fontname'].split('+')[-1], repr(c['text'])))
+                    elif s.startswith('dynamic'): out.append((pi, c['top'], 'dyn'))
+                    elif s.startswith('fermata'): out.append((pi, c['top'], 'fermata'))
+                    elif s.startswith('artic'):
+                        out += [(pi, c['top'], k) for k in ('accent', 'staccato', 'tenuto', 'marcato')
+                                if k in s.lower()]
+                    elif s in music_fonts.HEADS: heads.append(c)
+                    elif s == 'augmentationDot': dots.append(c)
                     continue
                 fam = legacy_family(c['fontname'])
                 if fam is None: continue
@@ -524,7 +559,9 @@ def glyphs_vector(pdf, unknown=None):
                 if fam == 'special': continue     # augmentation dots, brackets, the clef's 8, grace slashes, arpeggios
                 tab = LEGACY_MAESTRO if fam == 'maestro' else LEGACY_MAIN
                 if code in LEGACY_HEADS: heads.append(c)
-                if code in tab.get('dyn', {}): out.append((pi, c['top'], 'dyn'))
+                if fam == 'main' and code == 0x2E and not aa_dots:
+                    dots.append(c)    # this export draws augmentation dots in the main font too: a staccato by place
+                elif code in tab.get('dyn', {}): out.append((pi, c['top'], 'dyn'))
                 elif code in tab['mark']: out.append((pi, c['top'], tab['mark'][code]))
                 elif code in tab.get('both', {}): out += [(pi, c['top'], k) for k in tab['both'][code]]
                 elif code in tab.get('dot', set()): dots.append(c)
@@ -548,6 +585,8 @@ def glyphs_vector(pdf, unknown=None):
                         out.append((pi, (ya + yb) / 2, 'wedge'))
                     continue
                 if len(pts) < 4: continue
+                # every side level or upright: an ending's bracket (Finale: hook, line, hook), never a hairpin
+                if all(abs(p_[0] - q_[0]) < 0.3 or abs(p_[1] - q_[1]) < 0.3 for p_, q_ in zip(pts, pts[1:])): continue
                 xs = np.array([q[0] for q in pts]); ys = np.array([q[1] for q in pts])
                 if xs.max() - xs.min() < 10 or ys.max() - ys.min() > 16: continue
                 lo, hi = ys[xs < xs.min() + 2], ys[xs > xs.max() - 2]
@@ -617,6 +656,10 @@ def main():
     for s in systems:
         for n in s['staves']:
             if n not in names: finding('staves', f'page {s["page"]}: staff {n!r} is not in "staves"')
+    # a one-line staff (a hand drum's, "one_line": [names]) is invisible to the five-line staff finder: it is mapped and
+    # checked above, and left out of the page geometry below
+    one_line = set(cfg.get('one_line', []))
+    if one_line: systems = [dict(s, staves=[n for n in s['staves'] if n not in one_line]) for s in systems]
     # -- bars
     nxt = 0 if systems and systems[0]['bars'][0] == 0 else 1   # a printed pickup is bar 0
     for s in systems:
@@ -706,6 +749,25 @@ def main():
                     inner.append(x)
                 sys_bl[(pi, si)] = [sx0] + inner + [sx1]
             i += k
+    # a vector PDF's barlines are lines in the file: where verify.py's bar reader finds a page's systems as listed, its
+    # bars replace the pixel finder's. On a Finale TBB the pixel finder missed one barline and took a system's opening
+    # repeat sign for one, and the count still matched, so that system's words were checked a bar out (2026-12-16).
+    if vector:
+        try:
+            import verify
+            E_ = verify.Engraving(pdf)
+            vb = collections.defaultdict(list)
+            for page_, sy_, a_, b_, n_ in verify.pdf_bars(E_):
+                vb[(page_['n'], next(j for j, s_ in enumerate(page_['systems']) if s_ is sy_))].append((a_, b_))
+            for pi in scored:
+                mine = [s for s in systems if s['page'] == pi]
+                if len(E_.pages[pi - 1]['systems']) != len(mine): continue
+                for si, s in enumerate(mine):
+                    bl_ = vb.get((pi, si), [])
+                    if len(bl_) == s['bars'][1] - s['bars'][0] + 1:
+                        sys_bl[(pi, si)] = [bl_[0][0]] + [b_ for a_, b_ in bl_]
+        except Exception as ex:
+            notes['lyrics'].append(f'barlines from the PDF\'s lines not read ({ex}); the pixel finder\'s are used')
     # -- boxes
     xreh = {b: [v for (_, _, k, v) in m if k == 'rehearsal'] for b, m in xmarks.items()}
     xreh = {b: v for b, v in xreh.items() if v}
@@ -747,6 +809,13 @@ def main():
         i_ = next((k_ for k_, w_ in enumerate(row) if w_[1] == x_), None)
         if i_ is None: return '', ''
         return (norm(row[i_ - 1][3]) if i_ > 0 else ''), (norm(row[i_ + 1][3]) if i_ + 1 < len(row) else '')
+    # "footer_below": y in points below which a page's text is a seller's order stamp, not score text: not compared and
+    # never echoed (it can carry a purchaser's email), only counted
+    foot = cfg.get('footer_below')
+    if foot is not None:
+        n_foot = sum(1 for w_ in words if w_[2] > foot)
+        words = [w_ for w_ in words if w_[2] <= foot]
+        if n_foot: notes['text'].append(f'{n_foot} word(s) below y {foot} pt (the order stamp) not compared')
     for pi, x, y, w in words:
         # a glyph the text layer can't name (a ligature, "(cid:33)" for fl): match what is around it
         frags = [norm(f) for f in re.split(r'\(cid:\d+\)', w)]
@@ -1238,7 +1307,12 @@ def main():
             # at the next system's first bar (2026-11-14). The file has one hairpin there, started before that bar.
             first_bars = {s_['bars'][0] for s_ in systems}
             for k in [k for k in typed_raw if k[2] == 'wedge' and k[0] in first_bars]:
-                if any(a < k[0] <= b and kind == k[3] for a, b, kind in xml_facts.wedge_spans):
+                # only a hairpin on the same printed staff (or grand staff) continues: a hairpin on another staff that
+                # happens to cross this system break does not make this staff's row a second piece (2026-12-16)
+                if any(a < k[0] <= b and kind == k[3] and
+                       grp.get(back.get((pid_, st_ or 1), '?', k[0]), back.get((pid_, st_ or 1), '?', k[0])) ==
+                       grp.get(k[1], k[1])
+                       for a, b, kind, pid_, st_ in xml_facts.wedge_spans):
                     notes['marks'].append(f'bar {k[0]} staff {k[1]} wedge {k[3]!r}: the second piece of a hairpin from the system before')
                     del typed_raw[k]
             typed = canon(collections.Counter({k: v for k, v in typed_raw.items() if k[1] != '(text)'}))

@@ -196,19 +196,22 @@ def merge_staff(up, dn, nbars, beats=4):
     # The other direction: a tie out of a unison that merged into voice 1, into
     # a bar where voice 2 splits off, would start in voice 1 and stop in voice 2.
     # Keep the tied note out of the chord, and redo the bar after it.
-    changed = True
-    while changed:
-        changed = False
-        for m in range(1, nbars):
-            nxt = bars[m + 1][1]
-            if (m not in ends and nxt and nxt[0][0] == 0 and dn[m + 1][0].get('tie_stop')
-                    and dn[m] and dn[m][-1]['tie']):
-                v2 = bars[m][1]
-                if not v2 or v2[-1][0] + v2[-1][1]['dur'] != beats:
-                    ends.add(m)
-                    remerge(m)
-                    remerge(m + 1)
-                    changed = True
+    def ties_into_splits():
+        changed, any_ = True, False
+        while changed:
+            changed = False
+            for m in range(1, nbars):
+                nxt = bars[m + 1][1]
+                if (m not in ends and nxt and nxt[0][0] == 0 and dn[m + 1][0].get('tie_stop')
+                        and dn[m] and dn[m][-1]['tie']):
+                    v2 = bars[m][1]
+                    if not v2 or v2[-1][0] + v2[-1][1]['dur'] != beats:
+                        ends.add(m)
+                        remerge(m)
+                        remerge(m + 1)
+                        changed = any_ = True
+        return any_
+    ties_into_splits()
     # A slur never changes voice either.  The lower part's slur can start where
     # it has split off into voice 2 and end on a note that merges into a chord in
     # voice 1 (or the reverse); the chord's one slur mark then closes the upper
@@ -242,16 +245,25 @@ def merge_staff(up, dn, nbars, beats=4):
     # (bars 13, 42 and 64 of the TTBB with piano: the upper part's note stem up, the
     # lower's stem down, never one chord on one stem). A chord on one stem there reads
     # as one part's, whichever way the stem goes. A unison still merges into one note.
-    for m in range(1, nbars + 1):
-        if not bars[m][1]:
-            continue
-        U, D = dict(positions(up[m])), dict(positions(dn[m]))
-        v1pos = positions(bars[m][0])
-        keep = {p for p, e in v1pos if p in U and p in D and U[p]['pitches'] and D[p]['pitches']
-                and sorted(pkey(x) for x in U[p]['pitches']) != sorted(pkey(x) for x in D[p]['pitches'])}
-        if keep - apart.get(m, set()):
-            apart.setdefault(m, set()).update(keep)
-            remerge(m)
+    # Splitting a bar here can start voice 2 at its first beat with a note tied in from the bar
+    # before, where that note was still merged into a voice-1 chord: a tie changing voice (a TBB,
+    # 17 Dec 2026: the lower part's held note, tied over the barline, split off only by this pass).
+    # So the tie pass runs again, and both until nothing moves.
+    for _ in range(nbars):
+        split_more = False
+        for m in range(1, nbars + 1):
+            if not bars[m][1]:
+                continue
+            U, D = dict(positions(up[m])), dict(positions(dn[m]))
+            v1pos = positions(bars[m][0])
+            keep = {p for p, e in v1pos if p in U and p in D and U[p]['pitches'] and D[p]['pitches']
+                    and sorted(pkey(x) for x in U[p]['pitches']) != sorted(pkey(x) for x in D[p]['pitches'])}
+            if keep - apart.get(m, set()):
+                apart.setdefault(m, set()).update(keep)
+                remerge(m)
+                split_more = True
+        if not (split_more and ties_into_splits()):
+            break
     return bars
 
 

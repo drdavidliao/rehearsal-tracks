@@ -3,8 +3,9 @@ lesson can redraw the same lights over its own faded sheet.
 
     python3 -m memorize.readlights PLAN.json VIDEO.mp4 OUT.json
 For each video frame (one per change of lights, variable frame rate): its time and the token ids whose
-box is tinted. A box is lit when the mean colour of its band above the text differs from white. The
-frame is then redrawn with lyric_sheet.draw_frame and compared with the video frame (mean abs diff).
+box is tinted. A box is lit when the mean colour of its band above the text is darker than that band's own
+unlit colour, the lightest it is in any frame: white on the older videos, the section's shade on videos
+drawn in the lesson layout (sections shaded by kind), where "differs from white" read every chorus as lit.
 """
 import sys, json, subprocess, os
 import numpy as np
@@ -41,14 +42,20 @@ def main(plan, video, out):
             m = min(5.0, 0.25 * (b - a))
             rs.append((int(a + m), int(b - m), int((top + 0.5) * k), int((top + L.fs * 0.12) * k)))
         probes[tid] = rs
-    rec, worst = [], 0
+    ts, vals = [], []
+    keys = [(tid, j) for tid, rs in probes.items() for j in range(len(rs))]
     for i, (t, img) in enumerate(frames(video)):
-        lit = []
-        for tid, rs in probes.items():
-            d = max(255 - img[y0:y1 + 1, a:b].reshape(-1, 3).mean(0).min() for a, b, y0, y1 in rs)
-            if d > 25:
-                lit.append(tid)
-        rec.append(dict(t=t, lit=lit))
+        ts.append(t)
+        vals.append([img[y0:y1 + 1, a:b].reshape(-1, 3).mean(0).min() for tid, j in keys
+                     for a, b, y0, y1 in [probes[tid][j]]])
+    vals = np.array(vals)
+    base = vals.max(0)                         # each probe's unlit colour: the lightest it ever is
+    rec = []
+    for t, row in zip(ts, vals):
+        d = {}
+        for (tid, j), v, b in zip(keys, row, base):
+            d[tid] = max(d.get(tid, 0), b - v)
+        rec.append(dict(t=t, lit=[tid for tid in probes if d.get(tid, 0) > 25]))
     json.dump(dict(video=os.path.basename(video), frames=rec), open(out, 'w'), indent=0)
     print(f'{len(rec)} frames; lit counts {sorted(set(len(r["lit"]) for r in rec))}')
 

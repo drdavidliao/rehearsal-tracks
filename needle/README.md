@@ -60,7 +60,11 @@ For a run of unlike steps (transcribe, mark up, separate, map), where the jobs a
 Each step has a `guess` in minutes, which only says how big it is next to the others; the work fills in `start` and `end`
 (and `parts_done` for a step of equal parts) as it goes. Every finished step measures taken / guessed, and the steps left
 are their guesses times the fastest, median and slowest of those on their own lane (all finished steps until the lane
-has one): the needle at the median, the band the spread seen. A band wider than 40 minutes comes with a forecast of when
+has one): the needle at the median, the band the spread seen. A running step past its estimate doesn't finish "now": the
+needle moves to the median of the steps that took longer than the estimate it passed (once fewer than three did, to twice
+that, doubling again each time the clock gets there), so it stays put and moves only by a measured amount or a doubling,
+never with the clock; the basis says which. A finished step whose end is before its start (or at the same second) is left
+out of the pace, and the basis names it. A band wider than 40 minutes comes with a forecast of when
 it will be a quarter as wide, from playing the steps left forward at the median pace. A
 step of equal parts that has finished some times the rest at their own pace. Lanes (`lane`) run their steps one after
 another and `after` waits for other steps. Before anything finishes the band is half to twice the guesses and the basis
@@ -74,8 +78,8 @@ Rules for whoever keeps the steps file:
   done shows a finish that isn't real, and the reader will notice.
 - **One task at a time.** When a new request starts, move the finished task's steps to an archive file beside the steps file;
   a needle that keeps every earlier task is a list nobody reads.
-- **Close or split a step the moment it changes.** An open step that is past its guess pushes the estimate later every
-  minute, though nothing is late: the render was done and its checks were being rewritten under the same open step.
+- **Close or split a step the moment it changes.** An open step that is past its guess pushes the estimate later (by
+  doublings, once it has outrun the measured steps), though nothing is late: the render was done and its checks were being rewritten under the same open step.
 - **Rework reopens its step.** When a later check sends a step's output back (a render redone because the checks found a
   fault in it), remove that step's `end` and give it a `state` saying why; don't let the redo run inside the checking
   step. Folded in, the redo hides as checking time, the step's measured pace reads faster than it was, and every later

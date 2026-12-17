@@ -23,12 +23,17 @@ top part). KIND:
 
     dyn mp | cresc | dim | wedge-stop   a dynamic; a hairpin's start and end (cresc and dim open one)
     words cresc.   (rest of the line)   staff text and expression words, as printed; `words-i` italic, `words-b` bold
+                                        (`words-bi` bold italic)
+    dyn:above mp | words-i:below cresc.   any KIND with `:above` / `:below`: that placement, as printed
     tempo Gently q=66                   tempo words with an optional metronome mark (q, h, e, q. as the beat)
     chord Bb/D                          a chord symbol
     rehearsal 13                        a rehearsal mark (boxed); `rehearsal 13 circle` circled
     dashes start | dashes stop          the dashed line after a word ("rit. - - -"), from AT to AT
     segno | coda | fine | tocoda        the signs and their words
+    segno play | coda play | tocoda play 2nd time to Coda | dalsegno D. S. al Coda   the same with the <sound> a player
+                                        follows the jump by (dalsegno: bold words + <sound dalsegno>)
     repeat start | repeat end           repeat barlines (AT is ignored: start at the bar's left, end at its right)
+    repeat end 4                        the section played 4 times in all (<repeat direction="backward" times="4"/>)
     ending 1 start | ending 1 stop      first and second endings
     pedal start | pedal stop | pedal change
     8va start | 8va stop | 8vb start | 8vb stop
@@ -58,13 +63,17 @@ staff 2; with neither it is every staff and voice of the part.
 On a note, `{flags}` (scoretext): ferm, acc, stac, ten, marc, mstac (a mezzo staccato), arp (arpeggiated chord;
 arpup / arpdown with the arrowhead printed),
 cue (small heads, an optional note), gr (a grace note: write it as a token of any length; it takes no time),
-trem1 trem2 trem3 (strokes through the stem), fall, doit, scoop, plop, and tie65: a tie from this note into the
+extstop (line 1's extender ends on this syllable-less note: display copies for Verovio only), lyrhide (this note's
+line-1 syllable is sung but printed under another staff: <lyric print-object="no">, for a closed display copy),
+trem1 trem2 trem3 (strokes through the stem), ftrem3start / ftrem3stop (a fingered tremolo between two notes, each
+written at its printed value and sounding half of it: <tremolo type="start|stop">), fall, doit, scoop, plop, and tie65: a tie from this note into the
 first note of bar 65 (a tie over a 1st ending into the 2nd). A syllable ending in `^` (`=low!^`) gets no extender line
 where the page prints none. Also:
 
     gl, gldash          a glissando / slide line, solid or dashed, from this note to the next note of the same voice (in
                         this bar or a later one): <glissando type="start|stop" line-type="solid|dashed" number="1">; a
                         flagged note with no next note, or a rest next, is an error
+    gliss               with gl or glx: the word "gliss." printed along the line (<glissando>gliss.</glissando>)
     glx, gldashx        the same line to another staff or voice of the same part: it ends on the next note (in time)
                         flagged `glstop` on any staff of the part (number="2"; a bar 75 LH note up to a bar 76 RH
                         chord). The stop must come later in the file than the start: a later bar, or a lower staff
@@ -77,6 +86,7 @@ where the page prints none. Also:
     paren               this note's printed accidentals in parentheses (<accidental parentheses="yes">)
     wavystart, wavystop a wavy "shake" line: <ornaments><wavy-line type="start|stop"/></ornaments>
     slash               a slash notehead (<notehead>slash</notehead>)
+    parenhead           the notehead printed in parentheses (<notehead parentheses="yes">normal</notehead>)
 
 A `?` after a pitch of a chord (`G2?,G3q`, scoretext) prints that head at cue size: that pitch's own <note> gets
 <type size="cue">, the chord's other notes stay full size (<notehead> has no size in MusicXML 4.0, and <cue/> would mean
@@ -204,6 +214,7 @@ def accidentals(voices_of_staff, fifths):
 def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, perc=False):
     flags = e.get('flags', set())
     if 'slash' in flags: e['notehead'] = 'slash'
+    if 'parenhead' in flags: e['notehead'] = 'normal'     # a notehead printed in parentheses (an optional note)
     if e.get('tup_new') and e.get('tup'):
         e['tup_attrs'] = (' bracket="no"' if e['tup_new'] == 'beamed' else ' bracket="yes"') + \
             (' show-number="actual"' if e['tup'] == 'start' else '')
@@ -224,6 +235,7 @@ def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, 
             if p.get('cue'): notes[i] = notes[i].replace('<type>', '<type size="cue">', 1)
         s = '</note>'.join(notes)
     if 'paren' in flags: s = s.replace('<accidental>', '<accidental parentheses="yes">')
+    if 'parenhead' in flags: s = s.replace('<notehead>normal</notehead>', '<notehead parentheses="yes">normal</notehead>')
     if perc:
         # a percussion staff: every note unpitched, at its written place; no accidentals
         s = re.sub(r'<pitch><step>([A-G])</step>(?:<alter>-?\d</alter>)?<octave>(\d)</octave></pitch>',
@@ -232,7 +244,10 @@ def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, 
     if 'dashslur' in flags: s = s.replace('<slur type="start" number="1"/>', '<slur type="start" number="1" line-type="dashed"/>', 1)
     extra = ''
     if e.get('gl_stop'): extra += f'<glissando type="stop" line-type="{e["gl_stop"][0]}" number="{e["gl_stop"][1]}"/>'
-    if e.get('gl_start'): extra += f'<glissando type="start" line-type="{e["gl_start"][0]}" number="{e["gl_start"][1]}"/>'
+    if e.get('gl_start'):
+        # `{gl,gliss}`: the line prints the word "gliss." along it
+        extra += f'<glissando type="start" line-type="{e["gl_start"][0]}" number="{e["gl_start"][1]}"' + \
+            ('>gliss.</glissando>' if 'gliss' in flags else '/>')
     if 's2stop' in flags: extra += '<slur type="stop" number="2"/>'
     if 's2start' in flags: extra += '<slur type="start" number="2"' + (' line-type="dashed"' if 'dashslur' in flags else '') + '/>'
     if 'fermdown' in flags: extra += '<fermata type="inverted"/>'
@@ -242,6 +257,7 @@ def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, 
     if arts: extra += f'<articulations>{arts}</articulations>'
     for n in (1, 2, 3):
         if f'trem{n}' in flags: extra += f'<ornaments><tremolo type="single">{n}</tremolo></ornaments>'
+    if e.get('ftrem'): extra += f'<ornaments><tremolo type="{e["ftrem"][0]}">{e["ftrem"][1]}</tremolo></ornaments>'
     if 'arpup' in flags: extra += '<arpeggiate direction="up"/>'
     elif 'arpdown' in flags: extra += '<arpeggiate direction="down"/>'
     elif 'arp' in flags: extra += '<arpeggiate/>'
@@ -251,6 +267,15 @@ def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, 
         n0 = n0.replace('</notations>', extra + '</notations>') if '<notations>' in n0 else \
             re.sub(r'(<lyric|$)', '<notations>' + extra.replace('\\', '\\\\') + r'</notations>\1', n0, count=1)
         s = n0 + s[first:]
+    if 'lyrhide' in flags and e['pitches'] and e.get('lyric'):
+        # `{lyrhide}`: the syllable is sung here but printed under another staff (words written once): kept, not printed
+        first = s.index('</note>')
+        s = s[:first].replace('<lyric number="1"', '<lyric number="1" print-object="no"', 1) + s[first:]
+    if 'extstop' in flags and e['pitches'] and not e.get('lyric'):
+        # `{extstop}`: line 1's extender ends here, on a note with no syllable of its own (a display copy whose words
+        # for this staff are printed on another: Verovio runs a line on to the next syllable-less note otherwise;
+        # Sibelius reads this as an empty syllable, so never in a file for Sibelius)
+        first = s.index('</note>'); s = s[:first] + '<lyric number="1"><extend type="stop"/></lyric>' + s[first:]
     if e.get('lyric2') == '_' and e['pitches']:
         # `=x//_`: line 2's extender ends on this note
         first = s.index('</note>'); s = s[:first] + '<lyric number="2"><extend type="stop"/></lyric>' + s[first:]
@@ -270,6 +295,10 @@ def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, 
 
 def direction(d, ticks, staff):
     k, v = d['kind'], d['value']
+    if ':' in k:        # `dyn:above mp`: the placement the page prints (fixed defaults below otherwise)
+        k, place = k.split(':', 1)
+        s = direction(dict(d, kind=k), ticks, staff)
+        return re.sub(r'<direction(?: placement="\w+")?>', f'<direction placement="{place}">', s, count=1)
     off = f'<offset>{ticks}</offset>' if ticks else ''
     st = f'<staff>{staff}</staff>'
     above = 'above'
@@ -280,7 +309,8 @@ def direction(d, ticks, staff):
         return f'<direction placement="below"><direction-type><wedge type="{"crescendo" if k == "cresc" else "diminuendo"}" number="1"/></direction-type>{off}{st}</direction>'
     if k == 'wedge-stop': return f'<direction><direction-type><wedge type="stop" number="1"/></direction-type>{off}{st}</direction>'
     if k.startswith('words'):
-        a = {'words-i': ' font-style="italic"', 'words-b': ' font-weight="bold"'}.get(k, '')
+        a = {'words-i': ' font-style="italic"', 'words-b': ' font-weight="bold"',
+             'words-bi': ' font-weight="bold" font-style="italic"'}.get(k, '')
         return f'<direction placement="{above}"><direction-type><words{a}>{escape(v)}</words></direction-type>{off}{st}</direction>'
     if k == 'tempo' and ' | ' in v:
         printed, play = v.rsplit(' | ', 1)
@@ -289,10 +319,11 @@ def direction(d, ticks, staff):
         u, dots = BEAT_UNIT[m.group(1)]
         bpm = F(int(m.group(2))) * {"quarter": 1, "half": 2, "eighth": F(1, 2), "whole": 4}[u] * (F(3, 2) if dots else 1)
         # the printed text as words; the mark itself kept as a metronome that does not print (its text is in the words)
-        return (f'<direction placement="above"><direction-type><words font-weight="bold">{escape(printed.strip())}</words>'
-                f'</direction-type><direction-type><metronome print-object="no"><beat-unit>{u}</beat-unit>'
+        words = (f'<direction-type><words font-weight="bold">{escape(printed.strip())}</words></direction-type>'
+                 if printed.strip() else '')   # "| q=105" alone: playback only (a metric modulation printed as words)
+        return (f'<direction placement="above">{words}<direction-type><metronome print-object="no"><beat-unit>{u}</beat-unit>'
                 f'{"<beat-unit-dot/>" * dots}<per-minute>{m.group(2)}</per-minute></metronome></direction-type>'
-                f'{off}{st}<sound tempo="{bpm}"/></direction>')
+                f'{off}{st}<sound tempo="{float(bpm):g}"/></direction>')
     if k == 'swing':
         note = lambda t, beam='', tup='': f'<metronome-note><metronome-type>{t}</metronome-type>{beam}{tup}</metronome-note>'
         trip = lambda ty: f'<metronome-tuplet type="{ty}" bracket="yes"><actual-notes>3</actual-notes><normal-notes>2</normal-notes></metronome-tuplet>'
@@ -323,7 +354,7 @@ def direction(d, ticks, staff):
             u, dots = BEAT_UNIT[m.group(1)]
             s += f'<direction-type><metronome{par}><beat-unit>{u}</beat-unit>{"<beat-unit-dot/>" * dots}<per-minute>{m.group(2)}</per-minute></metronome></direction-type>'
         s += f'{off}{st}'
-        if m: s += f'<sound tempo="{F(int(m.group(2))) * {"quarter": 1, "half": 2, "eighth": F(1, 2), "whole": 4}[u] * (F(3, 2) if dots else 1)}"/>'
+        if m: s += f'<sound tempo="{float(F(int(m.group(2))) * {"quarter": 1, "half": 2, "eighth": F(1, 2), "whole": 4}[u] * (F(3, 2) if dots else 1)):g}"/>'
         return s + '</direction>'
     if k == 'rehearsal':
         # `rehearsal 11` boxed, as most octavos print; `rehearsal 11 circle` circled
@@ -332,6 +363,14 @@ def direction(d, ticks, staff):
     if k == 'dashes':
         # the dashed line after a word ("rit. - - - -"): `dashes start` where the dashes begin, `dashes stop` where they end
         return f'<direction placement="above"><direction-type><dashes type="{v.strip()}" number="1"/></direction-type>{off}{st}</direction>'
+    # `segno play`, `coda play`, `tocoda play 2nd time to Coda`, `dalsegno D. S. al Coda`: with the <sound> a player
+    # follows the jump by (segno="segno", coda="coda", tocoda="coda", dalsegno="segno"); without `play`, the sign only
+    if k in ('segno', 'coda') and v.strip() == 'play':
+        return f'<direction placement="above"><direction-type><{k}/></direction-type>{off}{st}<sound {k}="{k}"/></direction>'
+    if k == 'tocoda' and v.startswith('play'):
+        return f'<direction placement="above"><direction-type><words font-weight="bold">{escape(v[4:].strip() or "To Coda")}</words></direction-type>{off}{st}<sound tocoda="coda"/></direction>'
+    if k == 'dalsegno':
+        return f'<direction placement="above"><direction-type><words font-weight="bold">{escape(v or "D.S. al Coda")}</words></direction-type>{off}{st}<sound dalsegno="segno"/></direction>'
     if k in ('segno', 'coda'): return f'<direction placement="above"><direction-type><{k}/></direction-type>{off}{st}</direction>'
     if k in ('fine', 'tocoda'):
         return f'<direction placement="above"><direction-type><words>{escape(v or ("Fine" if k == "fine" else "To Coda"))}</words></direction-type>{off}{st}</direction>'
@@ -452,13 +491,18 @@ def build(path, out):
                 if i + 1 >= len(seq) or not seq[i + 1]['pitches']:
                     raise ValueError(f'[{b}] voice {vi + 1}: a glissando ({lt}) with no next note to end on')
                 e['gl_start'] = (lt, 1); seq[i + 1]['gl_stop'] = (lt, 1)
+            # a note a `{tieNN}` ties into (the 2nd ending) needs no syllable of its own: tell finalize()
+            for m in range(1, nbars + 1):
+                for e in (blocks[b][m][vi] if vi < len(blocks[b][m]) else []):
+                    for f_ in e['flags']:
+                        mt = re.fullmatch(r'tie(\d+)', f_)
+                        if mt: next(x for x in blocks[b][int(mt.group(1)) + shift][vi] if not x.get('grace'))['tied_in'] = True
             if any(e['lyric'] for e in seq) and nv == 1:
                 finalize({m: blocks[b][m][0] for m in range(1, nbars + 1)}, b, nbars)
             # `=low!^`: a syllable whose melisma the page prints with no extender line
             for e in seq:
                 if e['lyric'] and e['lyric']['text'].endswith('^'):
-                    e['lyric']['text'] = e['lyric']['text'][:-1]; e['lyric']['extend'] = False
-            # `{tie65}`: a tie from this note into the first note of bar 65 (over a 1st ending into the 2nd)
+                    e['lyric']['text'] = e['lyric']['text'][:-1]; e['lyric']['extend'] = False            # `{tie65}`: a tie from this note into the first note of bar 65 (over a 1st ending into the 2nd)
             for m in range(1, nbars + 1):
                 if vi >= len(blocks[b][m]): continue
                 for e in blocks[b][m][vi]:
@@ -598,8 +642,10 @@ def build(path, out):
                         j += 1; pos += e['dur']
                         for d in head['dirs']:
                             if d['bar'] == m and d['kind'] in ('breath', 'caesura') and d['at'] == pos - e['dur'] and \
-                                    d['target'] in (p['id'] if si == 0 else None, f"{p['id']}.{si + 1}"):
-                                tag = '<breath-mark/>' if d['kind'] == 'breath' else '<caesura/>'
+                                    d['target'] in (p['id'] if si == 0 else None, f"{p['id']}.{si + 1}") and \
+                                    not d.get('_placed'):
+                                d['_placed'] = True     # printed once: on the first voice with a note there, not on both
+                                tag ='<breath-mark/>' if d['kind'] == 'breath' else '<caesura/>'
                                 last = s.rindex('</note>')
                                 n0 = s[:last]
                                 k0 = n0.rindex('<note>')
@@ -609,7 +655,7 @@ def build(path, out):
                                 s = n0[:k0] + seg + s[last:]
                     if vi == 0: s += clef_at(L)
             right = [d for d in head['dirs'] if d['bar'] == m and (d['target'] == '*' or d['target'].split('.')[0] == p['id']) and
-                     ((d['kind'] == 'repeat' and d['value'] == 'end') or (d['kind'] == 'ending' and d['value'].endswith(('stop', 'discontinue')))
+                     ((d['kind'] == 'repeat' and d['value'].split()[:1] == ['end']) or (d['kind'] == 'ending' and d['value'].endswith(('stop', 'discontinue')))
                       or d['kind'] in ('final', 'barline'))]
             if right:
                 s += '<barline location="right">'
@@ -618,7 +664,9 @@ def build(path, out):
                     (f'<bar-style>{style}</bar-style>' if style else '')
                 for d in right:
                     if d['kind'] == 'ending': s += f'<ending number="{d["value"].split()[0]}" type="{d["value"].split()[-1]}"/>'
-                if any(d['kind'] == 'repeat' for d in right): s += '<repeat direction="backward"/>'
+                if any(d['kind'] == 'repeat' for d in right):
+                    n_ = next((d['value'].split()[1] for d in right if d['kind'] == 'repeat' and len(d['value'].split()) > 1), None)
+                    s += f'<repeat direction="backward" times="{n_}"/>' if n_ else '<repeat direction="backward"/>'
                 s += '</barline>'
             o.append(s + '</measure>')
         o.append('</part>')

@@ -41,6 +41,18 @@ def main():
     from check_heads import pages
     import pdf_heads, collections
     pdf = pdfplumber.open(path)
+    # a scan (no text layer, the music an image) has nothing these checks can read: it is proofread by eye (SKILL.md 1.2)
+    import pdfplumber as _pp
+    with _pp.open(c.meta['source'].split(None, 2)[2]) as _d:
+        _pages = [int(x) for x in re.findall(r'\d+', c.meta['source'].split()[0])]
+        _pages = range(_pages[0], _pages[-1] + 1)
+        # a scan: each page one big image, with no staff lines drawn (a few header characters may be text)
+        def _scanned(pg):
+            area = pg.width * pg.height
+            return any(im['width'] * im['height'] > 0.5 * area for im in pg.images) and len(pg.lines) + len(pg.rects) < 40
+        if not any(_d.pages[i - 1].chars for i in _pages) or all(_scanned(_d.pages[i - 1]) for i in _pages):
+            print('the source is a scan: not checked here; proofread it by eye (SKILL.md 1.2)')
+            return 2
     bar_iter = iter(c.bars)
     done = 0                                 # bars read so far: the next page's key is its first bar's
     bad = nsys = 0
@@ -58,6 +70,10 @@ def main():
         # text some PDFs draw twice over itself is read once; text drawn in white (an invisible "!") not at all
         p = pdf.pages[pg - 1].dedupe_chars().filter(
             lambda o: o.get('object_type') != 'char' or tuple(o.get('non_stroking_color') or (0,)) not in ((1,), (1, 1, 1), (0, 0, 0, 0)))
+        # the page's horizontal strokes, the extender lines among them (SKILL.md 2.5), and its staff space
+        LINES[:] = [(min(o['x0'], o['x1']), max(o['x0'], o['x1']), (o['top'] + o['bottom']) / 2)
+                    for o in list(p.lines) + list(p.rects) if abs(o['bottom'] - o['top']) < 1.5 and abs(o['x1'] - o['x0']) > 2]
+        SPACE[0] = pdf_heads.space_of(path, pg)
         systems, _, _, _, st = pdf_heads.read(path, pg, [clef for clef, _ in c.staves],
                                               c.key_at(c.bars[min(done, len(c.bars) - 1)]))
         words = [w for w in p.extract_words(extra_attrs=['fontname'])
@@ -130,6 +146,51 @@ def ours_at(c, voice, bar):
     return out - {''}
 
 
+LINES, SPACE = [], [5.0]      # the page being read: its horizontal strokes, its staff space
+
+
+def printed_lines(words):
+    """-> [has a line] for each word of one printed row: a stroke starting within 2.5 staff spaces after the word,
+    in the band under its top (0.35 to 1.5 of its height), longer than a space, and no other word between
+    (verify.check_extender_lines, SKILL.md 2.5)"""
+    sp = SPACE[0]
+    out = []
+    for w in words:
+        size = w['bottom'] - w['top']
+        hit = [ln for ln in LINES if w['top'] + 0.35 * size <= ln[2] <= w['top'] + 1.5 * size and ln[1] - ln[0] > sp
+               and w['x1'] - 1 <= ln[0] <= w['x1'] + 2.5 * sp
+               and not any(u is not w and u['x0'] >= w['x1'] - 0.1 and u['x1'] <= ln[0] + 1 for u in words)]
+        out.append(bool(hit))
+    return out
+
+
+def check_lines(c, bar, si, row, syls):
+    """the extender lines of one printed row against our syllables for it (the same words): each word's line as
+    printed, and ours as carol.syllables decides it. Ours may have a line the page doesn't print under a melisma of
+    moving notes (SKILL.md 2.5 keeps it); a word at the system's right edge may carry its line on the next system"""
+    words = [w for w in sorted(row, key=lambda w: w['x0']) if w['text'] != '-' and not re.fullmatch(r'\d+(?:,\s*\d+)*\.', w['text'])]
+    has = printed_lines(words)
+    bad, k = 0, 0
+    for w, line in zip(words, has):
+        txt, got = squash(w['text']), ''
+        last = None
+        while k < len(syls) and len(got) < len(txt):
+            got += squash(syls[k]['text']); last = syls[k]; k += 1
+        if last is None or got != txt:
+            return 0                                    # the row doesn't split into our syllables: say nothing
+        ours = bool(last.get('extend'))
+        # ours may add a line the page leaves out: over moving notes, or where most of the same word on the same
+        # figure prints one (the engraver dropped it here; verify.py check 10 accepts it the same way)
+        if ours == line or (ours and (not last.get('tie_only') or last.get('by_majority'))):
+            continue
+        if not line and w['x1'] > max(x for x, _ in [(l[1], 0) for l in LINES] or [0]) - 2 * SPACE[0]:
+            continue
+        bad += 1
+        print(f"bar {bar} staff {si + 1}: {w['text']!r} " + ('the page prints an extender line, ours has none: write it `' +
+              last['text'] + "_`" if line else 'ours has an extender line the page doesn\'t print (held only by a tie)'))
+    return bad
+
+
 def check_staff(c, s, ws, bars_here, voice, si, sung_not_printed, differs, dir_texts, seen_dirs, above=None):
     bad = 0
     if True:
@@ -147,20 +208,31 @@ def check_staff(c, s, ws, bars_here, voice, si, sung_not_printed, differs, dir_t
                         if squash(w['text']) in dir_texts:
                             seen_dirs.add((bar, si, squash(w['text']))); r.remove(w)
                 # ours under it: each word block, each time through the bar
-                ours = set()
+                ours, syls_of = set(), {}
                 for v in c.words:
                     for o, row in c.syllables(v, voice).items():
                         if bar_of(o) == bar:
                             ours.add(squash(''.join(x['text'] for x in row if x)))
+                            syls_of.setdefault(squash(''.join(x['text'] for x in row if x)), [x for x in row if x])
                 ours -= {''}
                 def line(r):
                     return squash(re.sub(r'^\d+(?:,\s*\d+)*\.\s*', '', ' '.join(x['text'] for x in sorted(r, key=lambda x: x['x0']))))
                 # a line all in italics that is none of ours is staff text ("poco a poco dim.", "rit."): said, not compared
+                # a line all in italics that is none of ours is staff text ("rit."): it must be an `@mark` of this bar or
+                # the next (text printed just before the barline it belongs after)
+                marked = {squash(mk['text']) for mk in c.marks if mk['text'] and
+                          mk['bar'] in (bar, c.bars[min(len(c.bars) - 1, c.bars.index(bar) + 1)])}
                 for row in list(rows):
                     if row[1] and all('Italic' in w['fontname'] for w in row[1]) and line(row[1]) not in ours:
-                        print(f'bar {bar} staff {si + 1}: staff text, not compared: {" ".join(w["text"] for w in row[1])}')
+                        txt = " ".join(w["text"] for w in sorted(row[1], key=lambda w: w['x0']))
+                        if squash(txt) not in marked and not any(squash(txt) in m_ or m_ in squash(txt) for m_ in marked if m_):
+                            bad += 1
+                            print(f'bar {bar} staff {si + 1}: staff text printed, not in an @mark there: {txt}')
                         rows.remove(row)
                 printed = {line(r) for _, r in rows} - {''}
+                for _, r in rows:
+                    if line(r) in syls_of:
+                        bad += check_lines(c, bar, si, r, syls_of[line(r)])
                 if bar in sung_not_printed:
                     # words printed once and written into every verse that sings them (carol.txt says so): each printed line
                     # must be part of one of ours, and each of ours must hold one printed line

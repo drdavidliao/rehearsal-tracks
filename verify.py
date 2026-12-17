@@ -16,7 +16,7 @@ Paste the table into the handback as printed. A check that did not run is
 reported as NOT RUN, never left out: an empty result and a check nobody ran look
 the same in the output, and that is how check 10 was once skipped.
 
---pdf enables the checks that compare against the engraving (6, 10, 11, 12, 17).
+--pdf enables the checks that compare against the engraving (6, 10, 11, 12, 17, 18).
 --original is the file this one was made from: the score before a revoicing (check 16),
 or the open score a closed score was collapsed from, with its printed words, not a Cantai
 learning file, which re-sings melismas (check 14: lines under notes whose words moved to
@@ -24,7 +24,8 @@ the other line).
 --lanes says which part each lyric line of the PDF belongs to: `<staff>a` is
 the line above that staff of a system, `<staff>b` the line below, staves counted
 from 0 within a system. Default when the PDF has one staff per part: `<k>b` is
-part k. A closed score (two parts to a staff) needs --lanes.
+part k. A closed score (two parts to a staff) needs --lanes. Where systems drop staves, qualify a lane by
+the system's staff count: `3:0b=Solo,4:0b=Tenor 1,5:1b=Tenor 1`.
 
 Needs lxml; pdfplumber with --pdf; verovio and cairosvg with --render.
 Exit status 1 if any check FAILs.
@@ -37,8 +38,17 @@ import xml.etree.ElementTree as ET
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMA = 'https://raw.githubusercontent.com/w3c/musicxml/v4.0/schema/'
 MUSIC_FONTS = ('Opus', 'Helsinki', 'Maestro', 'Sonata', 'Petrucci', 'Emmentaler', 'Bravura',
-               'Leland', 'November', 'Leipzig', 'Finale', 'Engraver')
+               'Leland', 'November', 'Leipzig', 'Finale', 'Engraver', 'AloisenNew')
 STEPS = 'CDEFGAB'
+sys.path.insert(0, HERE)
+import music_fonts    # what each glyph of Maestro, Petrucci, MaestroPercussion, AloisenNew ... is (by symbol name)
+FONTS = None          # the PDF's music_fonts.Fonts, set by Engraving
+
+
+def sym_of(font, text):
+    """the symbol music_fonts.py reads this char as; None for Opus and Helsinki, read here by code point as before"""
+    if FONTS is None or not text or 'Opus' in font or 'Helsinki' in font: return None
+    return FONTS.symbol(font, text)
 
 results = []          # (number, name, status, summary)
 details = defaultdict(list)
@@ -427,8 +437,48 @@ def check_original(root, names, original):
 
 # ----------------------------------------------------------------- checks against the PDF
 
+def joined_hlines(page):
+    """horizontal lines with segments that touch end to end joined into one: MuseScore draws each staff line as one
+    segment per bar, none of them long enough alone to pass the length filter below"""
+    segs = sorted((dict(l) for l in page.lines if abs(l['y0'] - l['y1']) < 0.6), key=lambda l: (round(l['top'], 1), l['x0']))
+    out = []
+    for l in segs:
+        p = out[-1] if out else None
+        if p is not None and abs(p['top'] - l['top']) < 0.1 and -0.5 <= l['x0'] - p['x1'] <= 0.5:
+            p['x1'] = max(p['x1'], l['x1'])
+        else:
+            out.append(l)
+    return out
+
+
+def thin_rects(page):
+    """filled rects under 0.8 pt wide and taller than wide, as vertical lines at their middle: Overture draws its
+    barlines and the line joining a system's staves this way (LilyPond too)"""
+    out = []
+    for r in page.rects:
+        if r['width'] <= 0.8 and r['height'] > 2 and r.get('fill'):
+            x = (r['x0'] + r['x1']) / 2
+            out.append(dict(x0=x, x1=x, top=r['top'], bottom=r['bottom']))
+    return out
+
+
+def joined_vlines(page):
+    """vertical lines with segments that touch or overlap end to end joined into one: MuseScore draws the line that
+    joins a system's staves at the left edge as one segment per staff"""
+    segs = sorted([dict(l) for l in page.lines if abs(l['x0'] - l['x1']) <= 0.8] + thin_rects(page),
+                  key=lambda l: (round(l['x0'], 1), l['top']))
+    out = []
+    for l in segs:
+        p = out[-1] if out else None
+        if p is not None and abs(p['x0'] - l['x0']) < 0.1 and -0.5 <= l['top'] - p['bottom'] <= 0.5:
+            p['bottom'] = max(p['bottom'], l['bottom'])
+        else:
+            out.append(l)
+    return out
+
+
 def staves_of(page):
-    hs = sorted((l for l in page.lines if abs(l['y0'] - l['y1']) < 0.6 and (l['x1'] - l['x0']) > 150), key=lambda l: l['top'])
+    hs = sorted((l for l in joined_hlines(page) if (l['x1'] - l['x0']) > 150), key=lambda l: l['top'])
     tops = []
     for l in hs:
         if not tops or abs(l['top'] - tops[-1][0]) > 0.3: tops.append((l['top'], l['x0'], l['x1']))
@@ -436,7 +486,8 @@ def staves_of(page):
     while i <= len(tops) - 5:
         w = [t[0] for t in tops[i:i + 5]]
         g = [w[j + 1] - w[j] for j in range(4)]
-        if max(g) - min(g) < 0.2 and g[0] > 1.0:
+        # equal gaps, within 0.2 pt or 7 %: Overture snaps each line to the device grid (gaps 3.96, 3.72, 3.96, 3.96)
+        if max(g) - min(g) < max(0.2, 0.07 * min(g)) and g[0] > 1.0:
             st.append({'lines': w, 'x0': tops[i][1], 'x1': tops[i][2]}); i += 5
         else:
             i += 1
@@ -448,8 +499,8 @@ def systems_of(page, st):
     if not st: return []
     sh = st[0]['lines'][4] - st[0]['lines'][0]
     joins = set()
-    for l in page.lines:
-        if abs(l['x0'] - l['x1']) > 0.8 or l['bottom'] - l['top'] < sh * 1.6: continue
+    for l in joined_vlines(page):
+        if l['bottom'] - l['top'] < sh * 1.6: continue
         idx = tuple(k for k, s in enumerate(st) if l['top'] - 1 <= s['lines'][0] and s['lines'][4] <= l['bottom'] + 1)
         if len(idx) >= 2: joins.add(idx)
     groups, used = [], set()
@@ -472,19 +523,32 @@ def is_ledger(l, st, p):
     if abs(k - round(k)) > 0.15 or round(k) < 1 or round(k) > 6: return False
     mid = lambda t: (t['lines'][0] + t['lines'][4]) / 2
     for c in p.chars:
-        if any(f in c['fontname'] for f in MUSIC_FONTS) and (ord(c['text'][0]) in HEADS or c['text'] == 'w') \
+        if any(f in c['fontname'] for f in MUSIC_FONTS) and (ord(c['text'][0]) in HEADS or c['text'] == 'w'
+                                                             or sym_of(c['fontname'], c['text']) in music_fonts.HEADS) \
                 and c['x0'] < l['x1'] and c['x1'] > l['x0'] and abs((p.height - c['matrix'][5]) - l['top']) <= 4 * sp:
             # the notehead must belong to the same staff: an extender between two staves can sit on
             # the upper staff's ledger grid right over a note of the lower staff (a TTBB with piano)
             y = p.height - c['matrix'][5]
-            if min(st, key=lambda t: abs(mid(t) - y)) is s:
+            # and it must stand on the line or beyond it, away from the staff (within 1.5 SP for a font's baseline
+            # offset): a note on the staff needs no line 4 SP out (an extender midway between two staves read as
+            # the lower staff's ledger line over a note on its top line, and check 10 lost it)
+            beyond = y <= l['top'] + 1.5 * sp if l['top'] < edge else y >= l['top'] - 1.5 * sp
+            if min(st, key=lambda t: abs(mid(t) - y)) is s and beyond:
                 return True
     return False
+
+
+def in_crop(l, p):
+    """a line inside the page's crop box (what a reader sees), with a point's slack"""
+    x0, y0, x1, y1 = (float(v) for v in p.cropbox)
+    return x0 - 1 <= l['x0'] and l['x1'] <= x1 + 1 and p.height - y1 - 1 <= l['top'] <= p.height - y0 + 1
 
 
 class Engraving:
     def __init__(self, path, lyric_font=None, lyric_size=None):
         import pdfplumber
+        global FONTS
+        FONTS = music_fonts.Fonts(path)
         self.pages = []
         with pdfplumber.open(path) as pdf:
             from collections import Counter
@@ -503,12 +567,19 @@ class Engraving:
                     'n': p.page_number, 'height': p.height, 'systems': sysl,
                     'sp': statistics.median([(s['lines'][4] - s['lines'][0]) / 4 for s in st]) if st else 4.0,
                     'chars': [dict(t=c['text'], x0=c['x0'], x1=c['x1'], top=c['top'], font=c['fontname'],
-                                   size=round(c['size'], 1), y=p.height - c['matrix'][5]) for c in p.chars],
+                                   size=round(c['size'], 1), y=p.height - c['matrix'][5],
+                                   sym=sym_of(c['fontname'], c['text'])) for c in p.chars],
                     'hlines': [(l['x0'], l['x1'], l['top']) for l in p.lines
                                if abs(l['y0'] - l['y1']) < 0.3 and l['x1'] - l['x0'] > 2
                                and not any(abs(l['top'] - y) < 0.3 for s in st for y in s['lines'])
-                               and not is_ledger(l, st, p)],
-                    'vlines': [(l['x0'], l['top'], l['bottom']) for l in p.lines if abs(l['x0'] - l['x1']) < 0.3],
+                               and not is_ledger(l, st, p)
+                               # printer's crop marks sit outside the crop box (a Finale PDF trimmed to 486x756 in Letter)
+                               and in_crop(l, p)
+                               # Overture draws a flat beam as four thick lines stacked within 1 pt: not an extender
+                               and sum(1 for o in p.lines if abs(o['y0'] - o['y1']) < 0.3 and abs(o['x0'] - l['x0']) < 0.3
+                                       and abs(o['x1'] - l['x1']) < 0.3 and abs(o['top'] - l['top']) < 1.2) < 3],
+                    'vlines': [(l['x0'], l['top'], l['bottom']) for l in p.lines if abs(l['x0'] - l['x1']) < 0.3]
+                              + [(l['x0'], l['top'], l['bottom']) for l in thin_rects(p)],
                 })
 
     def home(self, page, y):
@@ -536,7 +607,8 @@ class Engraving:
         for pi, page in enumerate(self.pages):
             # the lyric font at its size, or a page scaled a few percent (Finale scales pages one by one:
             # a TTBB with piano set its last two pages' lyrics at 12.1 pt against 11.5)
-            cs = [c for c in page['chars'] if c['font'] == self.lyric_font
+            # the font by its base name: a PDF can embed it as a new subset on every page (ABCDEF+Font)
+            cs = [c for c in page['chars'] if c['font'].split('+')[-1] == self.lyric_font.split('+')[-1]
                   and 0.92 * self.lyric_size <= c['size'] <= 1.09 * self.lyric_size]
             rows = []
             for c in sorted(cs, key=lambda c: c['top']):
@@ -559,6 +631,11 @@ class Engraving:
         out = []
         for r in merged.values():
             r[4].sort(key=lambda x: x['x0'])
+            # two verses' words stacked under one note (a second lyric line in the same lane): upper first, as the
+            # file lists a note's lyric numbers
+            for i in range(len(r[4]) - 1):
+                a_, b_ = r[4][i], r[4][i + 1]
+                if a_['x1'] > b_['x0'] + 1 and a_['top'] > b_['top'] + 2: r[4][i], r[4][i + 1] = b_, a_
             r[3] = min(x['top'] for x in r[4])
             out.append(tuple(r))
         out.sort(key=lambda r: (r[0], r[1], r[3]))
@@ -611,6 +688,7 @@ LIGATURES = {
     '(cid:38)': 'fi',      # 5.0, the singers' parts pages of a score-and-parts PDF
     '(cid:39)': 'fi',      # 6.2.40 ("fire", the Dorico 6.2.40 SATB)
     '(cid:61)': 'fl',      # 6.2.40 ("flow'rs", the Dorico 6.2.40 SATB)
+    'ﬀ': 'ff', 'ﬁ': 'fi', 'ﬂ': 'fl',   # Unicode ligatures, as MuseScore 4's Edwin exports them ("find")
 }
 
 
@@ -631,10 +709,29 @@ def check_extender_lines(root, names, E, lanes):
     A line that runs to the right margin carries on at the start of the next system. Where that
     leading segment is drawn vertically varies by engraver (Finale puts it just above the staff
     whichever lyric line it continues), so leading segments are paired with the lines that ran
-    off the previous system by count and vertical order, not by lane."""
+    off the previous system by count and vertical order, not by lane.
+    A lane may be qualified by the system's staff count ("5:1b=Tenor 1"), for a score whose systems
+    drop staves (a 3-staff system's staff 0 is a different part from a 4-staff system's)."""
     rows = E.lyric_rows()
+    rows = [(pi, si, f"{len(E.pages[pi]['systems'][si])}:{lane}" if f"{len(E.pages[pi]['systems'][si])}:{lane}" in lanes else lane,
+             top, syls) for pi, si, lane, top, syls in rows]
     unknown = sorted({r[2] for r in rows if r[2] not in lanes})
     rows = [r for r in rows if lanes.get(r[2]) != '-']
+    # one part's two lyric lines can fall in two lanes ("0b=Tenor 1,1a=Tenor 1": a second verse set nearer the next
+    # staff): read them as one row, left to right, the upper of two words stacked under one note first
+    joined = {}
+    for pi, si, lane, top, syls in rows:
+        key = (pi, si, lanes.get(lane, lane))
+        if key in joined:
+            j = joined[key]
+            j[4] = sorted(j[4] + syls, key=lambda x: x['x0'])
+            for i in range(len(j[4]) - 1):
+                a_, b_ = j[4][i], j[4][i + 1]
+                if a_['x1'] > b_['x0'] + 1 and a_['top'] > b_['top'] + 2: j[4][i], j[4][i + 1] = b_, a_
+            j[3] = min(j[3], top)
+        else:
+            joined[key] = [pi, si, lane, top, list(syls)]
+    rows = [tuple(j) for j in joined.values()]
     size = E.lyric_size
     printed = defaultdict(list)       # part name -> [[text, has_line, where]]
     consumed = set()
@@ -780,7 +877,7 @@ def check_grid(E):
         for c in page['chars']:
             if not any(f in c['font'] for f in MUSIC_FONTS): continue
             code = ord(c['t'][0])
-            if code not in HEADS and not (c['t'] == 'w' and 'Helsinki' in c['font']): continue
+            if code not in HEADS and not (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font'])) and c.get('sym') not in music_fonts.HEADS: continue
             s = head_staff(page, c, st)
             # each staff's own space: a score can set the piano smaller than the voices
             d = (c['y'] - s['lines'][0]) / ((s['lines'][4] - s['lines'][0]) / 8)
@@ -792,6 +889,9 @@ def check_grid(E):
     bad = [f'p{pn} x{x:.0f}: {d - base:.2f} half-spaces' for d, pn, x in offs if abs((d - base) - round(d - base)) > 0.15]
     report(12, 'Noteheads on the grid', 'FAIL' if bad else 'PASS',
            f'{len(offs)} noteheads, {len(bad)} off the grid' + (f' (font offset {base:+.2f})' if abs(base) > 0.05 else ''), bad[:20])
+
+
+COLUMN_SYMS = music_fonts.HEADS | music_fonts.X_HEADS | (music_fonts.RESTS - {'restWhole'})
 
 
 def pdf_bars(E):
@@ -814,7 +914,10 @@ def pdf_bars(E):
             glyphs = sorted(c['x0'] for c in page['chars'] if any(f in c['font'] for f in MUSIC_FONTS)
                             and top - 6 * sp < c['y'] < bot + 6 * sp
                             and (ord(c['t'][0]) in HEADS | {0xF0E4, 0xF0CE, 0xF0EE, 0xF0C5, 0x2030, 0x152, 0xD3, 0xE4E3, 0xE4E4, 0xE4E5, 0xE4E6, 0xE4E7}
-                                 or (c['t'] == 'w' and 'Helsinki' in c['font'])))
+                                 or (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font']))
+                                 or c.get('sym') in COLUMN_SYMS))
+            # whole-bar rests (music_fonts fonts only): a bar of nothing else is a bar, with no attack column
+            whole = [c['x0'] for c in page['chars'] if c.get('sym') == 'restWhole' and top - 6 * sp < c['y'] < bot + 6 * sp]
             for a, b in zip(bars, bars[1:]):
                 g = [x for x in glyphs if a + 1 < x < b - 1]
                 c = []
@@ -823,6 +926,8 @@ def pdf_bars(E):
                     else: c.append([x])
                 if c:
                     out.append((page, sy, a, b, len(c)))
+                elif any(a + 1 < x < b - 1 for x in whole):
+                    out.append((page, sy, a, b, 0))
     return out
 
 
@@ -861,6 +966,7 @@ def file_positions(root):
     for part in root.findall('part'):
         nst, div = 1, 1
         clefs = {}                      # staff number -> [(bar index, onset, top-line diatonic)]
+        shifts = {}                     # staff number -> [(bar index, onset, diatonic steps the heads print up)]
         for bi, m in enumerate(part.findall('measure')):
             t = F(0)
             last = F(0)
@@ -875,6 +981,13 @@ def file_positions(root):
                         if ref is None: continue
                         ref += 7 * int(c.findtext('clef-octave-change') or 0)
                         clefs.setdefault(k, []).append((bi, t, ref + 2 * (5 - line)))
+                elif e.tag == 'direction' and e.find('direction-type/octave-shift') is not None:
+                    # an 8va / 8vb line: the heads under it print an octave from the written pitch
+                    o = e.find('direction-type/octave-shift')
+                    sz = int(o.get('size', '8'))
+                    shift = {'up': 7, 'down': -7}.get(o.get('type'), 0) * {8: 1, 15: 2}.get(sz, 1)
+                    at = t + (F(int(e.findtext('offset')), div) if e.find('offset') is not None else 0)
+                    shifts.setdefault(int(e.findtext('staff') or 1), []).append((bi, at, shift))
                 elif e.tag == 'backup':
                     t -= F(int(e.findtext('duration')), div)
                 elif e.tag == 'forward':
@@ -890,6 +1003,8 @@ def file_positions(root):
                     cl = [c for c in clefs.get(k, []) if (c[0], c[1]) <= (bi, on)]
                     if not cl: continue
                     d = 7 * int(p.findtext('octave')) + STEPS.index(p.findtext('step'))
+                    sh = [s_ for s_ in shifts.get(k, []) if (s_[0], s_[1]) <= (bi, on)]
+                    if sh: d += sh[-1][2]
                     pos[(bi, base + k - 1)].add(cl[-1][2] - d)
         base += nst
     return pos, base
@@ -916,7 +1031,7 @@ def check_pitches(root, E):
         for c in page['chars']:
             if not any(f in c['font'] for f in MUSIC_FONTS) or not (a + 1 < c['x0'] < b - 1): continue
             code = ord(c['t'][0])
-            if code not in HEADS and not (c['t'] == 'w' and 'Helsinki' in c['font']): continue
+            if code not in HEADS and not (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font'])) and c.get('sym') not in music_fonts.HEADS: continue
             s = head_staff(page, c, allst)
             if not any(s is x for x in sy): continue
             k = next(i for i, x in enumerate(sy) if x is s)
@@ -937,6 +1052,176 @@ def check_pitches(root, E):
     report(17, 'Noteheads match the pitches', 'FAIL' if bad else 'PASS',
            (f'{len(bad)} bar-staff(s) of {seen} where the printed heads and the file disagree' if bad
             else f'{seen} bar-staves compared, printed heads and file pitches agree') + note, bad)
+
+
+SYM_ACC = {'accidentalFlat': -1, 'accidentalNatural': 0, 'accidentalSharp': 1, 'accidentalDoubleSharp': 2,
+           'accidentalDoubleFlat': -2}
+LEGACY_ACC = {0xF023: 1, 0xF06E: 0, 0xF062: -1, 0x23: 1, 0x6E: 0, 0x62: -1}     # Opus (F0xx), OpusStd / Helsinki (Mac Roman)
+SMUFL_ACC = {0xE260: -1, 0xE261: 0, 0xE262: 1, 0xE263: 2, 0xE264: -2}
+FIFTHS_STEPS = 'FCGDAEB'
+
+
+def acc_of(c):
+    """the alteration an accidental glyph prints, or None: notation fonts only (not chord-symbol or text fonts)"""
+    f = c['font'].split('+')[-1]
+    if not any(m in f for m in MUSIC_FONTS) or any(w in f for w in ('Text', 'Chord', 'Special')): return None
+    if c.get('sym') in SYM_ACC: return SYM_ACC[c['sym']]
+    cp = ord(c['t'][0]) if c['t'] else 0
+    if f.startswith(('Opus', 'Helsinki')): return LEGACY_ACC.get(cp if cp >= 0xF000 or f != 'Opus' else -1)
+    return SMUFL_ACC.get(cp)
+
+
+def file_accidentals(root):
+    """{(bar index, staff index in the system): [(position, alter, needs a sign, tie continuation)]}: every printed
+    notehead the file writes, at the staff position it prints at (clef, octave shifts), with whether the rules of
+    notation need an accidental before it: the key, the accidentals earlier in the bar on that line or space (all
+    voices of the staff), and none on a note tied over from the bar before"""
+    out = defaultdict(list)
+    base = 0
+    for part in root.findall('part'):
+        nst, div, fifths = 1, 1, 0
+        clefs, shifts = {}, {}
+        for bi, m in enumerate(part.findall('measure')):
+            t, last = F(0), F(0)
+            notes = []
+            for e in m:
+                if e.tag == 'attributes':
+                    if e.find('divisions') is not None: div = int(e.findtext('divisions'))
+                    if e.find('staves') is not None: nst = int(e.findtext('staves'))
+                    if e.find('key/fifths') is not None: fifths = int(e.findtext('key/fifths'))
+                    for c in e.findall('clef'):
+                        k = int(c.get('number', '1'))
+                        line = int(c.findtext('line') or {'G': 2, 'F': 4, 'C': 3}.get(c.findtext('sign'), 2))
+                        ref = CLEF_REF.get(c.findtext('sign'))
+                        if ref is None: continue
+                        ref += 7 * int(c.findtext('clef-octave-change') or 0)
+                        clefs.setdefault(k, []).append((bi, t, ref + 2 * (5 - line)))
+                elif e.tag == 'direction' and e.find('direction-type/octave-shift') is not None:
+                    o = e.find('direction-type/octave-shift')
+                    shift = {'up': 7, 'down': -7}.get(o.get('type'), 0) * {8: 1, 15: 2}.get(int(o.get('size', '8')), 1)
+                    at = t + (F(int(e.findtext('offset')), div) if e.find('offset') is not None else 0)
+                    shifts.setdefault(int(e.findtext('staff') or 1), []).append((bi, at, shift))
+                elif e.tag == 'backup':
+                    t -= F(int(e.findtext('duration')), div)
+                elif e.tag == 'forward':
+                    t += F(int(e.findtext('duration')), div)
+                elif e.tag == 'note':
+                    on = last if e.find('chord') is not None else t
+                    if e.find('chord') is None:
+                        last = t
+                        if e.find('grace') is None: t += F(int(e.findtext('duration') or 0), div)
+                    pt = e.find('pitch')
+                    if pt is None: continue
+                    k = int(e.findtext('staff') or 1)
+                    cl = [c for c in clefs.get(k, []) if (c[0], c[1]) <= (bi, on)]
+                    if not cl: continue
+                    d = 7 * int(pt.findtext('octave')) + STEPS.index(pt.findtext('step'))
+                    sh = [s_ for s_ in shifts.get(k, []) if (s_[0], s_[1]) <= (bi, on)]
+                    if sh: d += sh[-1][2]
+                    alt = round(float(pt.findtext('alter') or 0))
+                    tied = any(x.get('type') == 'stop' for x in e.findall('tie'))
+                    notes.append((on, k, cl[-1][2] - d, pt.findtext('step'), alt, tied, fifths, d))
+            state = {}     # by written pitch (a clef change mid-bar moves a line to another pitch)
+            for on, k, pos, step, alt, tied, fi, d in sorted(notes, key=lambda n: n[0]):
+                key_alt = (1 if step in FIFTHS_STEPS[:fi] else 0) if fi >= 0 else (-1 if step in FIFTHS_STEPS[::-1][:-fi] else 0)
+                cur = state.get((k, d), key_alt)
+                needs = (not tied) and alt != cur
+                if not tied: state[(k, d)] = alt
+                out[(bi, base + k - 1)].append((pos, alt, needs, tied))
+        base += nst
+    return out
+
+
+def check_accidentals(root, E):
+    """18: every accidental printed is the file's alteration of the note it stands before, and every note whose
+    pitch needs a sign (key, bar so far, ties) has one printed. A key signature is the first |fifths| signs of a
+    staff at a system's start or a key change, before its first note. A sign printed where the rules need none is
+    a courtesy sign: listed, not a failure. Same bars and staff counts as check 17."""
+    facc = file_accidentals(root)
+    nst = file_positions(root)[1]      # every staff, an unpitched one included
+    order = [m.get('number') for m in root.find('part').findall('measure')]
+    bars = pdf_bars(E)
+    name = 'Accidentals match the pitches'
+    if len(bars) != len(order):
+        return report(18, name, 'NOT RUN', f'PDF bar count {len(bars)} does not match the file ({len(order)})')
+    keys, fi = [], 0      # the key in force at each bar, and whether it changes there
+    for m in root.find('part').findall('measure'):
+        new = m.find('attributes/key/fifths')
+        keys.append((int(new.text) if new is not None else fi, new is not None)); fi = keys[-1][0]
+    bad, courtesy, seen, n_acc, skipped, n_keysig = [], [], 0, 0, 0, 0
+    prev_sys = None
+    for bi, (page, sy, a, b, _) in enumerate(bars):
+        first_of_sys = sy is not prev_sys; prev_sys = sy
+        if len(sy) != nst or nst == 0: skipped += 1; continue
+        allst = [s for y in page['systems'] for s in y]
+        heads, accs = [], []
+        for c in page['chars']:
+            if not (a + 1 < c['x0'] < b - 1) or not any(f in c['font'] for f in MUSIC_FONTS): continue
+            code = ord(c['t'][0]) if c['t'] else 0
+            if code in HEADS or (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font'])) or c.get('sym') in music_fonts.HEADS:
+                s = head_staff(page, c, allst)
+                if any(s is x for x in sy): heads.append((c, s))
+            else:
+                al = acc_of(c)
+                # this system's signs only: the staff nearest the sign is one of its staves
+                if al is not None and any(head_staff(page, c, allst) is x for x in sy): accs.append((c, al))
+        # each sign to the nearest head right of it on its line or space (a chord's signs stack up to ~5 SP left)
+        printed = defaultdict(list)
+        for c, al in sorted(accs, key=lambda q: q[0]['x0']):
+            cand = [(h['x0'] - c['x0'], h, s) for h, s in heads
+                    if abs(h['y'] - c['y']) < 0.35 * (s['lines'][4] - s['lines'][0]) / 4 and 0.3 < h['x0'] - c['x0'] < 6 * (s['lines'][4] - s['lines'][0]) / 4]
+            if cand:
+                _, h, s = min(cand, key=lambda q: q[0])
+                k = next(i for i, x in enumerate(sy) if x is s)
+                pos = round((h['y'] - s['lines'][0]) / ((s['lines'][4] - s['lines'][0]) / 8) - getattr(E, 'grid_base', 0))
+                printed[k].append((c['x0'], pos, al, h['x0']))
+            else:
+                s = min(sy, key=lambda s: abs((s['lines'][0] + s['lines'][4]) / 2 - c['y']))
+                printed[next(i for i, x in enumerate(sy) if x is s)].append((c['x0'], None, al, None))
+        fi_, change = keys[bi]
+        for k in range(nst):
+            seen += 1
+            row = sorted(printed[k], key=lambda r: r[0])
+            if first_of_sys or change:
+                # the key signature: the first |fifths| signs before the staff's first head (and the naturals a
+                # change prints first to cancel the old key)
+                h0 = min((h['x0'] for h, s in heads if s is sy[k]), default=b)
+                lead = [r for r in row if r[0] < h0 - 0.5]
+                n_key = abs(fi_) + (sum(1 for r in lead if r[2] == 0) if change else 0)
+                n_keysig += min(n_key, len(lead))
+                row = row[min(n_key, len(lead)):]
+            # a sign standing before no head (a key change at a system's end, a cautionary sign over a rest)
+            loose = [r for r in row if r[1] is None]
+            row = [r for r in row if r[1] is not None]
+            for x, _, al, _ in loose:
+                bad.append(f'bar {order[bi]}, staff {k + 1}: printed {"bb b n # x".split()[al + 2]} at x {x:.0f} stands before no notehead')
+            notes = facc.get((bi, k), [])
+            used = set()
+            for x, pos, al, hx in row:
+                n_acc += 1
+                hit = [i for i, n in enumerate(notes) if n[0] == pos and n[1] == al and i not in used]
+                if not hit:
+                    there = sorted({n[1] for n in notes if n[0] == pos})
+                    bad.append(f'bar {order[bi]}, staff {k + 1}: printed {"bb b n # x".split()[al + 2]} at position {pos}; '
+                               f'the file has {there if there else "no note there"}')
+                    continue
+                needing = [i for i in hit if notes[i][2]]
+                i = needing[0] if needing else hit[0]
+                used.add(i)
+                if not notes[i][2]:
+                    courtesy.append(f'bar {order[bi]}, staff {k + 1}: {"bb b n # x".split()[al + 2]} at position {pos} (courtesy)')
+            for i, (pos, al, needs, tied) in enumerate(notes):
+                if needs and i not in used and not any(j in used for j, n in enumerate(notes) if n[0] == pos and n[1] == al and n[2]):
+                    bad.append(f'bar {order[bi]}, staff {k + 1}: the file\'s {"bb b n # x".split()[al + 2]} at position {pos} '
+                               f'needs a sign the page does not print')
+                    used.add(i)
+    if not seen:
+        return report(18, name, 'NOT RUN', f'no system has as many staves as the file ({nst}): hidden staves, not understood')
+    note = f'; {skipped} bar(s) on systems with a different staff count not compared' if skipped else ''
+    report(18, name, 'FAIL' if bad else 'PASS',
+           f'{seen} bar-staves, {n_acc} printed signs (and {n_keysig} in key signatures): {len(bad)} disagreement(s), '
+           f'{len(courtesy)} courtesy sign(s)' + note,
+           bad + ['courtesy (not failures): ' + c for c in courtesy])
 
 
 # ----------------------------------------------------------------- main
@@ -968,7 +1253,7 @@ def main():
             E = Engraving(a.pdf, a.lyric_font, a.lyric_size)
         except Exception as ex:
             E = None
-            for n, nm in ((10, 'Extension lines match the PDF'), (11, 'Cross-staff onset alignment'), (12, 'Noteheads on the grid'), (17, 'Noteheads match the pitches')):
+            for n, nm in ((10, 'Extension lines match the PDF'), (11, 'Cross-staff onset alignment'), (12, 'Noteheads on the grid'), (17, 'Noteheads match the pitches'), (18, 'Accidentals match the pitches')):
                 report(n, nm, 'NOT RUN', f'could not read the PDF: {ex}')
         if E:
             if a.lanes:
@@ -988,10 +1273,12 @@ def main():
                        'the PDF has fewer staves than the file has parts (a closed score): pass --lanes')
             check_onsets(root, E)
             check_grid(E)
-            if hasattr(E, 'grid_base'): check_pitches(root, E)
-            else: report(17, 'Noteheads match the pitches', 'NOT RUN', 'no noteheads recognised (see check 12)')
+            if hasattr(E, 'grid_base'): check_pitches(root, E); check_accidentals(root, E)
+            else:
+                report(17, 'Noteheads match the pitches', 'NOT RUN', 'no noteheads recognised (see check 12)')
+                report(18, 'Accidentals match the pitches', 'NOT RUN', 'no noteheads recognised (see check 12)')
     else:
-        for n, nm in ((10, 'Extension lines match the PDF'), (11, 'Cross-staff onset alignment'), (12, 'Noteheads on the grid'), (17, 'Noteheads match the pitches')):
+        for n, nm in ((10, 'Extension lines match the PDF'), (11, 'Cross-staff onset alignment'), (12, 'Noteheads on the grid'), (17, 'Noteheads match the pitches'), (18, 'Accidentals match the pitches')):
             report(n, nm, 'NOT RUN', 'needs --pdf')
     check_shared_staff(root)
     check_extend_runs(root, names, a.original)

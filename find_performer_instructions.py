@@ -84,7 +84,8 @@ def barlines(page, system):
 def text_runs(page, all_text=False):
     rows = {}
     for c in page.chars:
-        if any(k in c['fontname'] for k in ('Opus', 'Helsinki', 'Maestro', 'Bravura', 'Emmentaler', 'Leland')): continue
+        if any(k in c['fontname'] for k in ('Opus', 'Helsinki', 'Maestro', 'Bravura', 'Emmentaler', 'Leland',
+                                            'Petrucci', 'AloisenNew')): continue
         if not all_text and 'Italic' not in c['fontname']: continue
         rows.setdefault((round(c['top'] / 2) * 2, round(c['size'], 1)), []).append(c)
     out = []

@@ -70,6 +70,15 @@
   /* words printed in the music, "(Spoken)": the words' colour, and hidden with them for the game */
   svg .dir, svg .dir text, svg .dir tspan { fill: var(--words); color: var(--words); }
   body.nowords svg .dir { visibility: hidden; }
+  /* marks printed in the music: tempo, rehearsal marks, dynamics, hairpins, staff text in the words' colour; fermatas
+     and articulations with their notes. None of them gives the song away, so the game keeps them */
+  svg .dynam, svg .dynam text, svg .dynam tspan, svg .reh, svg .reh text,
+  svg .dir.mark, svg .dir.mark text, svg .dir.mark tspan { fill: var(--words); color: var(--words); }
+  svg .hairpin polyline, svg .reh rect { stroke: var(--words); }
+  svg .hairpin polyline { fill: none; stroke-width: 34px; }
+  svg .reh rect { fill: none; }
+  svg .fermata, svg .artic { fill: var(--note); color: var(--note); }
+  body.nowords svg .dir.mark { visibility: visible; }
   /* Tutti over a unison line drawn on one staff: a label, not words */
   svg .dir.tutti, svg .dir.tutti text, svg .dir.tutti tspan { fill: var(--chord); }
   body.nowords svg .dir.tutti { visibility: visible; }
@@ -221,18 +230,18 @@ async function draw(s, sd) {
     const t = y0 + Math.max(0, (room - hNeed * sp) / 2);
     rowTop = [t, t + ((tv ? tv.h : 0) + G) * sp];
   } else {
-    // the slot each line sits in: the staff at the same height in every line of the view. The staff space: as big as
-    // lets every line of the song fit the panel's width, and three rows its height (the two lines, and the courtesy bar
-    // on a row of its own under them, where the next line will start); never smaller than the set's
-    const T = Math.max(...L.map(l => l.views[view].staff_top)), B = Math.max(...L.map(l => l.views[view].h - l.views[view].staff_top));
+    // three rows (the two lines, and the courtesy bar on a row of its own under them), stacked a row gap apart for
+    // the lines on this page: no room kept for the song's tallest line on every page. The width is the song's, as
+    // big as lets its widest line fit, so pages keep one size unless their lines are too tall for it
     const span = Math.max(...L.map(l => l.views[view].w));
-    sp = Math.max(sd.config.space[view] * P, Math.min((panelW - 2 * pad) / span, room / (3 * (T + B) + 2 * G)));
-    const slotH = (T + B + G) * sp, top0 = y0 + Math.max(0, (room - 3 * slotH + G * sp) / 2);
-    rowTop = [0, 1, 2].map(r => top0 + r * slotH);
-    // each line's drawing is set so its staff is at the slot's: rowTop is where a drawing with staff_top T starts
-    rowTop.T = T;
+    const nh = nv ? nv.h : 0;
+    const hNeed = (tv ? tv.h : 1) + (bv ? G + bv.h : 0) + (nv ? G + nh : 0);
+    sp = Math.min((panelW - 2 * pad) / span, room / hNeed);
+    const t = y0 + Math.max(0, (room - hNeed * sp) / 2);
+    rowTop = [t, t + ((tv ? tv.h : 0) + G) * sp];
+    rowTop.push(rowTop[1] + ((bv ? bv.h : 0) + G) * sp);
   }
-  const lineTop = (r, v) => rowTop[r] + (R === 2 ? 0 : (rowTop.T - v.staff_top) * sp);
+  const lineTop = (r, v) => rowTop[r];
   const step = rowTop[R === 2 ? 1 : 2] - rowTop[0];
   const want = {};
   const rows = [[s.top, 0]];

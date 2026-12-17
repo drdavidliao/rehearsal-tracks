@@ -98,7 +98,9 @@ def five_groups(peaks, space, k):
             for _ in range(3):
                 want = peaks[idx[-1]] + sp
                 c = min(range(n), key=lambda q: abs(peaks[q] - want))
-                if abs(peaks[c] - want) > 2.2 * k:
+                # + 1 px: a vector PDF can snap each staff line to the device grid, so gaps alternate by a pixel
+                # (Overture: 3.96 and 3.72 pt, 17 and 15 px at 300 dpi)
+                if abs(peaks[c] - want) > 2.2 * k + 1.0:
                     break
                 idx.append(c)
             if len(idx) == 5:

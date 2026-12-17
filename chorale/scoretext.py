@@ -35,8 +35,14 @@ except after M):
     3           triplet member: `C5q3 C5q3 C5q3` fills two beats
     5           quintuplet member, five in the time of four of the same value:
                 `C5s5` x5 fills a quarter, `C5t5` x5 an eighth, `C5e5` x5 a half
+    2           duplet member, two in the time of three of the same value (compound
+                time): `C5e2 D5e2` fills a dotted quarter; flag the first `{br}` where
+                the page prints the bracket (fullscore; without it only the number)
     {flags}     comma-separated words for whatever the piece script draws:
-                `G4q{marc}`, `Bb4q{doit,acc}`
+                `G4q{marc}`, `Bb4q{doit,acc}`; `ftrem3start` / `ftrem3stop` (1-4
+                strokes) mark the two notes of a fingered tremolo, written at their
+                printed value, each sounding half of it: `A5h{ftrem3start} E5h{ftrem3stop}`
+                fills two beats
     =syl_       a trailing `_` writes the extender line out (finalize() would
                 derive it anyway)
 
@@ -59,7 +65,7 @@ from fractions import Fraction as F
 from .events import DUR, check_bar, parse_pitch, pkey, pname
 
 _PITCHES = r'[A-G](?:##|bb|#|b)?\d!?\??~?(?:,[A-G](?:##|bb|#|b)?\d!?\??~?)*'
-_TOKEN = re.compile(r'(x?)(R|H|M|' + _PITCHES + r')([whqest]?)(\.{0,2})([35]?)(~?)([()]?)'
+_TOKEN = re.compile(r'(x?)(R|H|M|' + _PITCHES + r')([whqest]?)(\.{0,2})([235]?)(~?)([()]?)'
                     r'(?:\{([a-z0-9_,]+)\})?')
 
 
@@ -79,12 +85,20 @@ def parse_token(tok, beats=4):
     else:
         dots = len(dot)                     # `.` one dot, `..` two
         base = DUR[d]
-        dur = base * {0: 1, 1: F(3, 2), 2: F(7, 4)}[dots] * {'3': F(2, 3), '5': F(4, 5)}.get(trip, 1)
+        dur = base * {0: 1, 1: F(3, 2), 2: F(7, 4)}[dots] * {'3': F(2, 3), '5': F(4, 5), '2': F(3, 2)}.get(trip, 1)
     ev = {'dur': dur, 'base': base, 'dots': dots, 'tie': bool(tie),
           'slur_start': slur == '(', 'slur_stop': slur == ')', 'lyric': None,
           'x': bool(x), 'triplet': trip == '3', 'flags': set((flags or '').split(',')) - {''}}
     if trip == '5':
         ev['tuplet'] = (5, 4)               # note_xml: <time-modification> 5 in 4
+    if trip == '2':
+        ev['tuplet'] = (2, 3)               # a duplet in compound time: 2 in 3
+    for fl in ev['flags']:
+        mt = re.fullmatch(r'ftrem([1-4])(start|stop)', fl)
+        if mt:                              # one of a fingered tremolo's two notes: each sounds half its printed value
+            ev['dur'] /= 2
+            ev['tuplet'] = (2, 1)
+            ev['ftrem'] = (mt.group(2), int(mt.group(1)))
     if pitches in ('R', 'H', 'M'):
         ev['pitches'] = []
         ev['hidden'] = pitches == 'H'
@@ -235,7 +249,7 @@ def mark_tuplet_groups(events):
     and starts its own beam group (e['beam_break'] on its first note and on the note after it)."""
     run, acc, kind = [], F(0), None
     for i, e in enumerate(events):
-        k = 3 if e.get('triplet') else 5 if e.get('tuplet') == (5, 4) else None
+        k = 3 if e.get('triplet') else 5 if e.get('tuplet') == (5, 4) else 2 if e.get('tuplet') == (2, 3) else None
         if k is None or (run and k != kind):
             run, acc = [], F(0)
             if k is None:
@@ -248,13 +262,13 @@ def mark_tuplet_groups(events):
         old = k == 3 and acc in (F(1), F(2)) and (acc == F(2) or e['base'] < 1 or len(run) == 3)
         new = (k == 3 and ((acc == F(1, 2) and max(bases) <= F(1, 4))
                            or (acc == F(1, 4) and max(bases) <= F(1, 8)))) or \
-              (k == 5 and acc == 4 * min(bases))
+              (k == 5 and acc == 4 * min(bases)) or (k == 2 and acc == 3 * min(bases))
         if old or new:
             run[0]['tup'] = 'start'
             if len(run) > 1:
                 run[-1]['tup'] = 'stop'
             if new and not old:
-                beamed = len(run) > 1 and all(x['pitches'] and x['base'] < 1 for x in run)
+                beamed = len(run) > 1 and all(x['pitches'] and x['base'] < 1 for x in run) and 'br' not in run[0]['flags']
                 for x in run:
                     x['tup_new'] = 'beamed' if beamed else 'open'
                 run[0]['beam_break'] = True

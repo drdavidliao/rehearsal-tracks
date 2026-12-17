@@ -123,6 +123,8 @@ class Lesson:
 
     def build(self):
         """Lay the segments end to end: their times, audio, and per-phrase actions."""
+        # the header is fitted once to every step label the lesson shows (draw.header_fit): the title never jumps
+        self.sh.header_labels |= {seg['header'] for seg in self.script if seg.get('header')}
         t, segs, narr = 0.4, [], []
         for seg in self.script:
             s = dict(seg)
@@ -234,6 +236,11 @@ class Lesson:
             v.ealpha[i] = e0.get(i, v.alpha.get(i, 1.0)) + (e1.get(i, v.alpha.get(i, 1.0)) - e0.get(i, v.alpha.get(i, 1.0))) * k
         for i in set(g1) | set(g0):
             v.escale[i] = g0.get(i, 1.0) + (g1.get(i, 1.0) - g0.get(i, 1.0)) * k
+        # in the key-word and picture modes a word drawn plain is not a key word, even where its token is one (a key
+        # word's syllable shared into another row, lyric_sheet.share_rows)
+        kw = ('key', 'emoji')
+        if cur[1][0] in kw or m_prev[0] in kw:
+            v.plain_alpha = (0.0 if m_prev[0] in kw else 1 - k) if cur[1][0] in kw else k
         # spotlight: fades out of the old section, into the new
         s_start = cur[0]
         for h in reversed(hist):
@@ -337,7 +344,7 @@ class Lesson:
     def pool(self):
         """How worker processes draw a frame: (initializer, its args, draw function taking (path, view)). A lesson
         drawn by another module (flow.py) overrides this."""
-        return _init, (self.sh.args,), _draw
+        return _init, (self.sh.args, frozenset(self.sh.header_labels)), _draw
 
     def render(self, out, workers=None, srt=True):
         times = self.frame_times()
@@ -409,9 +416,10 @@ def vkey(v):
 _SH = None
 
 
-def _init(args):
+def _init(args, labels=frozenset()):
     global _SH
     _SH = D.Sheet(*args)
+    _SH.header_labels |= set(labels)        # the lesson's step labels: the same header fit as the main process
 
 
 def _draw(job):

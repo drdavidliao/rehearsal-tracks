@@ -22,10 +22,11 @@ W, H = 1920, 1080
 class Sheet:
     """The song's sheet, its screen layout, and which drawn items belong to which token."""
 
-    def __init__(self, plan, kinds):
-        """kinds: section name -> kind ('verse', 'chorus', 'bridge', 'tag'), which picks its shade."""
+    def __init__(self, plan, kinds=None, S=None):
+        """kinds: section name -> kind ('verse', 'chorus', 'bridge', 'tag', 'refrain'), which picks its shade;
+        None: each plan section's own "kind". S: the plan already read (lyric_sheet.Sheet, its colours kept)."""
         self.args = (plan, kinds)                 # to rebuild it in a worker process (it holds cairo objects)
-        self.S = S = ls.Sheet(plan)
+        self.S = S = S or ls.Sheet(plan)
         self.L = L = ls.layouts(S)['screen'][0]
         self.k = min(W / L.W, H / L.H)
         self.ox = (W - L.W * self.k) / 2
@@ -60,7 +61,8 @@ class Sheet:
         # script names sections by key; the sheet still prints the heading
         self.sections = []
         seen = {}
-        for title, lines in S.sections:
+        plan_kinds = [sec.get('kind') for sec in S.plan['sections']]
+        for si, (title, lines) in enumerate(S.sections):
             seen[title] = seen.get(title, 0) + 1
             name = title if seen[title] == 1 else f'{title} {seen[title]}'
             ids = [t['id'] for ln in lines for ts in [ln['tokens']] + ln['conts'] for t in ts]
@@ -78,9 +80,15 @@ class Sheet:
                                                it[3].isupper() and len(it[3]) > 3 for it in L.items)]
                 if ys:
                     boxes.append((hx - fs * 0.35, hy - fs * 0.85, hx + L.colw + fs * 0.35, max(ys) + fs * 0.75))
-            self.sections.append(dict(name=name, title=title, kind=kinds.get(name, kinds.get(title)), ids=ids,
+            kind = kinds.get(name, kinds.get(title)) if kinds is not None else plan_kinds[si]
+            self.sections.append(dict(name=name, title=title, kind=kind, ids=ids,
                                       rows=rows, head=head, box=boxes[0], boxes=boxes))
         self.key = {tid for tid, t in self.tok.items() if t.get('bold')}
+        # every label this song's frames may centre in the header: the header is fitted once to the widest
+        # (header_fit), so nothing changes size between frames; a lesson adds its own step labels (lesson.py)
+        self.header_labels = {f'{S.short(n)} in colour, other parts grey' for n in S.W.names} | \
+            {'The shape of the song', 'Key words only', 'Pictures only'} | \
+            {f'{s["name"]}: the story' for s in self.sections}
 
     def section_of(self, tid):
         return next(s for s in self.sections if tid in s['ids'])
@@ -114,10 +122,13 @@ SHADE = {'verse': '#7B6FB0', 'chorus': '#E0A400', 'bridge': '#3F9CA8', 'tag': '#
 @dataclass
 class View:
     lit: tuple = ()                    # token ids being sung
+    lights: dict = field(default_factory=dict)     # token id -> its band colours, as given (a part's own video)
     alpha: dict = field(default_factory=dict)      # token id -> word alpha (default 1)
     ealpha: dict = field(default_factory=dict)     # token id -> its emoji's alpha (default: the word's)
     escale: dict = field(default_factory=dict)     # token id -> its emoji's size (1 = as printed), grown about its centre
     rest: float = 1.0                  # alpha of everything that is not a word (dots, labels, headings, bar nos)
+    plain_alpha: object = None         # if set: the most a word drawn plain (not bold) may show, whatever its token's
+                                       # alpha (a key word's syllable copied plain into another row is not key there)
     shade: float = 0.0                 # section shading, 0..1
     shade_only: tuple = ()             # if given, only these sections are shaded
     shade_each: object = None          # if a dict: section name -> its shading 0..1 (overrides shade)
@@ -126,6 +137,7 @@ class View:
     spot: tuple = ()                   # sections to spotlight: everything else darkens, feathered at the edge
     spot_k: float = 0.0                # how far the spotlight has come on, 0..1
     header: str = ''                   # step label, in the header
+    header_colour: str = '#B8540A'
     bar: object = None
     card: object = None                # a Card to draw instead of (or over) the sheet
     card_alpha: float = 0.0
@@ -142,6 +154,7 @@ TOC_H = 64          # the chapter strip along the bottom; the page is scaled to 
 
 
 def draw(sh, v, path=None):
+    LAST.clear()
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H)
     cx = cairo.Context(surf)
     cx.set_source_rgb(1, 1, 1)
@@ -243,9 +256,8 @@ def page(cx, sh, v):
             cx.set_source_rgba(1.0, 0.86, 0.2, 0.55 * g)
             cx.fill()
     # lights, as the lyric video draws them (stacked part colours), faded with the word
-    for tid in v.lit:
-        t = sh.tok[tid]
-        cols = [S.colours[p] for p in S.W.sort_parts(t['parts'])]
+    lights = [(tid, [S.colours[p] for p in S.W.sort_parts(sh.tok[tid]['parts'])]) for tid in v.lit]
+    for tid, cols in lights + list(v.lights.items()):
         a = 1.0
         pad = fs * 0.12
         for x0, y, x1 in L.boxes.get(tid, []):
@@ -255,19 +267,23 @@ def page(cx, sh, v):
                 cx.set_source_rgba(*rgb(c), 0.55 * a)
                 cx.rectangle(x0 - pad, top + j * hh, x1 - x0 + 2 * pad, hh)
                 cx.fill()
-    # the sheet's items, each at its alpha
+    # the sheet's items, each at its alpha; the title (the first item) smaller when the header row needs the room
+    fit = header_fit(cairo.Context(cairo.ImageSurface(cairo.FORMAT_RGB24, 1, 1)), sh, v)  # measured as header() draws
     for i, it in enumerate(L.items):
         tid = sh.owner.get(i)
         a = v.alpha.get(tid, 1.0) if tid is not None else v.rest
         if it[0] == 'emoji' and tid is not None and tid in v.ealpha:
             a = v.ealpha[tid]
+        if v.plain_alpha is not None and it[0] == 'text' and tid is not None and not it[5] \
+                and any(ch.isalpha() for ch in it[3]):           # a key word's trailing "," is set plain
+            a = min(a, v.plain_alpha)
         if a <= 0.003:
             continue
         if it[0] == 'text':
             _, x, y, s, size, bold, italic, colour = it
             cx.select_font_face(L.font, cairo.FONT_SLANT_ITALIC if italic else cairo.FONT_SLANT_NORMAL,
                                 cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
-            cx.set_font_size(size)
+            cx.set_font_size(size * (fit[0] if i == 0 else 1.0))
             cx.set_source_rgba(*rgb(colour), a)
             cx.move_to(x, y)
             cx.show_text(s)
@@ -302,7 +318,7 @@ def page(cx, sh, v):
         cx.fill()
     if v.card is not None and v.card_alpha > 0:
         v.card.draw(cx, sh, v)
-    header(cx, sh, v)
+    header(cx, sh, v, fit)
     if v.caption:
         caption(cx, v.caption)
 
@@ -319,6 +335,7 @@ def toc(cx, v):
     cx.rectangle(0, y0, W, 1.5)
     cx.fill()
     T = v.toc[-1][2]
+    LAST['chips'] = []            # each chip label drawn: (text, box), screen pixels
     m = 16
     span = W - 2 * m
     X = lambda t: m + span * t / T
@@ -336,8 +353,11 @@ def toc(cx, v):
         if w > x1 - x0 - 6:
             return
         cx.set_source_rgb(*rgb('#ffffff' if cur else '#55524a'))
-        cx.move_to((x0 + x1) / 2 - w / 2, (top + bot) / 2 + size * 0.35)
+        tx, ty = (x0 + x1) / 2 - w / 2, (top + bot) / 2 + size * 0.35
+        cx.move_to(tx, ty)
         cx.show_text(lab)
+        e = cx.text_extents(lab)
+        LAST['chips'].append((lab, (tx + e.x_bearing, ty + e.y_bearing, tx + e.x_bearing + e.width, ty + e.y_bearing + e.height)))
 
     for ch in v.toc:
         label, t0, t1 = ch[:3]
@@ -355,10 +375,14 @@ def toc(cx, v):
         cx.set_source_rgb(*rgb('#55524a'))
         cx.move_to(X(t0) + 12, y0 + 22)
         cx.show_text(label)
+        e = cx.text_extents(label)
+        LAST['chips'].append((label, (X(t0) + 12 + e.x_bearing, y0 + 22 + e.y_bearing,
+                                      X(t0) + 12 + e.x_bearing + e.width, y0 + 22 + e.y_bearing + e.height)))
         for sl, s0, s1 in subs:
             chip(sl, X(s0), X(s1), s0 <= v.now < s1, y0 + 28, y0 + TOC_H - 9, 16)
     # playhead
     x = m + span * min(max(v.now, 0), T) / T
+    LAST['playhead'] = (x - 1.5, y0 + 4, x + 1.5, y0 + TOC_H - 4)
     cx.set_source_rgb(*rgb('#1a1a1a'))
     cx.rectangle(x - 1.5, y0 + 4, 3, TOC_H - 8)
     cx.fill()
@@ -373,29 +397,83 @@ def rr(cx, x, y, w, h, r):
     cx.close_path()
 
 
-def header(cx, sh, v):
+HEADER_SHRINK = 0.7   # the centred bar and label may shrink to this share of their size, then the title shrinks,
+TITLE_SHRINK = 0.6    # to this share, when a long title and label cannot share the header row with the legend
+LAST = {}             # what the last frame put in the header and the strip, as boxes (memorize/plates.py checks them)
+
+
+def header_fit(cx, sh, v):
+    """(title scale, label size, bar slot width), one for the whole song: fitted to the widest of every label the
+    song's frames show (sh.header_labels: the plates', the lesson's step labels, the lyric videos' "X in colour, other
+    parts grey"; plus this frame's), so the title and label never change size between frames or chapters. As always
+    drawn when they fit between the title and the legend; otherwise the bar slot only as wide as the song's widest
+    bar number, the type smaller, down to HEADER_SHRINK, then the title smaller, down to TITLE_SHRINK."""
+    labels = frozenset(getattr(sh, 'header_labels', set()) | ({v.header} if v.header else set()))
+    cache = sh.__dict__.setdefault('_fits', {})
+    if labels in cache:
+        return cache[labels]
+    L, k = sh.L, sh.k
+    size0 = L.fs * 0.7 * k
+
+    def need(size, slot):
+        cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+        cx.set_font_size(size)
+        wh = max([cx.text_extents(h).x_advance for h in labels] or [0])
+        return slot(size) + (size * 1.5 + wh if labels else 0)
+
+    def adv(t, size):
+        cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cx.set_font_size(size)
+        return cx.text_extents(t).x_advance
+    room = lambda ts: (L.legend_left - L.fs) * k - (L.m + (L.title_right - L.m) * ts + L.fs) * k
+    std = lambda size: adv('bar 60', size)
+    if need(size0, std) <= room(1.0):
+        cache[labels] = (1.0, size0, std(size0))
+        return cache[labels]
+    widest = max(sh.S.W.numbers, key=lambda n: adv(f'bar {n}', size0))
+    slot = lambda size: adv(f'bar {widest}', size)     # with or without a bar now: the title never jumps
+    size, ts = size0, 1.0
+    while need(size, slot) > room(ts) and size > size0 * HEADER_SHRINK:
+        size *= 0.97
+    while need(size, slot) > room(ts) and ts > TITLE_SHRINK:
+        ts *= 0.97
+    cache[labels] = (ts, size, slot(size))
+    return cache[labels]
+
+
+def header(cx, sh, v, fit):
     """Bar number and step label between the title and the legend, as the lyric video places its bar number."""
     L, k = sh.L, sh.k
-    size = L.fs * 0.7 * k
+    ts, size, wb = fit
     y = L.head_y * k
-    lo, hi = sh.ox + (L.title_right + L.fs) * k, sh.ox + (L.legend_left - L.fs) * k
+    lo = sh.ox + (L.m + (L.title_right - L.m) * ts + L.fs) * k
+    hi = sh.ox + (L.legend_left - L.fs) * k
     cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
     cx.set_font_size(size)
     bar = f'bar {v.bar}' if v.bar is not None else ''
-    wb = cx.text_extents('bar 60').x_advance
     cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
     wh = cx.text_extents(v.header).x_advance if v.header else 0
     tot = wb + (size * 1.5 + wh if v.header else 0)
     x = (lo + hi) / 2 - tot / 2
+    boxes = []
     cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
     cx.set_source_rgb(*rgb('#8a8a8a'))
     cx.move_to(x, y)
     cx.show_text(bar)
+    if bar:
+        e = cx.text_extents(bar)
+        boxes.append(('bar', bar, (x + e.x_bearing, y + e.y_bearing, x + e.x_bearing + e.width, y + e.y_bearing + e.height)))
     if v.header:
         cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-        cx.set_source_rgb(*rgb('#B8540A'))
-        cx.move_to(x + wb + size * 1.5, y)
+        cx.set_source_rgb(*rgb(v.header_colour))
+        xh = x + wb + size * 1.5
+        cx.move_to(xh, y)
         cx.show_text(v.header)
+        e = cx.text_extents(v.header)
+        boxes.append(('label', v.header, (xh + e.x_bearing, y + e.y_bearing, xh + e.x_bearing + e.width,
+                                          y + e.y_bearing + e.height)))
+    LAST['header'] = boxes        # screen pixels before the strip's scaling
+    LAST['title_scale'], LAST['label_size'] = ts, size
 
 
 def caption(cx, s):

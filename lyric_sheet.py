@@ -17,10 +17,14 @@ and, for words only some of the row's parts sing, italics and a small tag.
 
 The plan is JSON, written as a draft and finished by hand:
 
-  "sections": [{"name": ..., "rows": [{"from": "55", "to": "56:2", "parts": [...]}, ...]}]
+  "sections": [{"name": ..., "kind": "verse", "rows": [{"from": "55", "to": "56:2", "parts": [...]}, ...]}]
+      "kind" (verse, chorus, bridge, tag, refrain) picks the section's shade in the videos and memorization
+      lessons: every section of one kind the same shade (every chorus gold).
       A row is every syllable from bar:quarter "from" up to "to" (quarters from the bar's start, "3/2"
       allowed), of the named parts (all parts if left out). {"continues": true} prints a row as the
-      second line of the one before it, with no label. The draft breaks rows at rests and names
+      second line of the one before it, with no label. {"again": true} (with "parts") also prints the
+      syllables those parts sing that an earlier row already holds, so each part reads its words whole
+      (voices singing the same words in different rhythms). The draft breaks rows at rests and names
       sections "A?", "B?"... from rehearsal marks, double barlines and melody that repeats; the names
       must come from the musical structure (compare melody and harmony: `structure`).
   "words":  [{"bar": "7", "word": "river", "emoji": "...", "parts": [...]}]
@@ -35,8 +39,8 @@ count that gives the largest type, every section whole in its column. A row too 
 wraps, indented, onto as few lines as it can (three at most), at the best phrase break: a rest, the end
 of a sentence or clause, a held note, or before a word that starts a phrase ("and", "when", "in"); a
 row the plan splits with "continues" (where the music rests) always starts a new line. The video uses
-the same rows at 1920x1080 (16:9), and an iPad video (3:4 portrait, 1536x2048) shows the printed
-page itself. The PDF has two pages: first the portrait page to print; then the 16:9
+the same rows at 1920x1080 (16:9), drawn as the memorization lesson draws the sheet (memorize/draw.py:
+each section in a box shaded by its kind, the lesson's header) at the full height. The PDF has two pages: first the portrait page to print; then the 16:9
 video's page, landscape, the full width with the paper below it empty.
 
 Needs lxml, numpy, pycairo, pillow, the Noto Color Emoji font and one of Carlito, Lato or
@@ -59,6 +63,7 @@ except ImportError:          # the plan and structure commands need no drawing
 PLAN_KEYS = ('lyrics', 'title', 'credits', 'reviewed', 'names', 'colours', 'sets', 'sections', 'words', 'edits',
              'whole_sections')
 GREY = '#BDBDBD'
+KINDS = ('verse', 'chorus', 'bridge', 'tag', 'refrain')   # a section's kind: its shade (memorize/draw.py SHADE)
 MAX_WRAP = 3                 # a row wraps onto at most this many lines
 # words a phrase can start with: a line may begin with one
 PHRASE_START = {'and', 'but', 'or', 'nor', 'so', 'yet', 'for', 'that', 'when', 'where', 'while', 'as', 'if',
@@ -304,7 +309,7 @@ def draft(lyrics, out, title=None, credits=None, colours=None):
                 for ps in (r['parts'], set(u['parts'])):
                     key = '+'.join(W.sort_parts(ps))
                     sets.setdefault(key, auto_set(W, ps))
-        plan_secs.append({'name': L + '?', 'bars': f'{W.numbers[lo]}-{W.numbers[hi - 1]}', 'rows': prow})
+        plan_secs.append({'name': L + '?', 'kind': '', 'bars': f'{W.numbers[lo]}-{W.numbers[hi - 1]}', 'rows': prow})
     plan = {
         'lyrics': os.path.relpath(os.path.abspath(lyrics), os.path.dirname(os.path.abspath(out))),
         'title': title or W.title or os.path.splitext(os.path.basename(lyrics))[0],
@@ -374,7 +379,7 @@ class Sheet:
                 self.problems.append(f'edit {e}: no such syllable')
             for t in hit[:1]:
                 t['text'] = e['show']
-        self.sections, used = [], set()
+        self.sections, used, covered = [], set(), {}
         for sec in self.plan['sections']:
             lines = []
             for row in sec['rows']:
@@ -386,18 +391,33 @@ class Sheet:
                 flt = set(row['parts']) if row.get('parts') else None
                 if row.get('continues') and lines and flt is None:
                     flt = lines[-1]['flt']
-                ts = [t for t in W.tokens if a <= (t['mi'], t['q']) < b and t['id'] not in used and
-                      (flt is None or set(t['parts']) & flt)]
+                # a row with "parts" prints every syllable those parts sing in its span that no earlier row has printed
+                # for them: a syllable another part sings at the same moment (one token) is printed in each part's row,
+                # so no row's word loses a syllable to another ("TapesTapestry," where tenors' and basses' "-try,"
+                # fell on one beat, 2026-12-16). {"again": true} with "parts": also those already printed for these
+                # parts (voices singing the same words in different rhythms)
+                again = bool(row.get('again')) and flt is not None
+
+                def wanted(t):
+                    if flt is None:
+                        return t['id'] not in used
+                    mine = set(t['parts']) & flt
+                    return bool(mine) and (again or not mine <= covered.get(t['id'], set()))
+                ts = [t for t in W.tokens if a <= (t['mi'], t['q']) < b and wanted(t)]
                 if not ts:
                     self.problems.append(f'{sec["name"]}: row {row["from"]}-{row["to"]} has no words')
                     continue
                 used |= {t['id'] for t in ts}
+                for t in ts:
+                    covered.setdefault(t['id'], set()).update(set(t['parts']) & flt if flt is not None else t['parts'])
                 ps = set().union(*[set(t['parts']) for t in ts])
+                if again: ps &= flt
                 if row.get('continues') and lines:
                     lines[-1]['conts'].append(ts)
+                    lines[-1]['cflts'].append(flt)
                     lines[-1]['parts'] |= ps
                 else:
-                    lines.append(dict(tokens=ts, parts=ps, bar=ts[0]['bar'], flt=flt, conts=[]))
+                    lines.append(dict(tokens=ts, parts=ps, bar=ts[0]['bar'], flt=flt, conts=[], cflts=[], again=again))
             self.sections.append((sec['name'], lines))
         missing = [t for t in W.tokens if t['id'] not in used]
         if missing:
@@ -405,15 +425,90 @@ class Sheet:
                                                                   for t in missing[:12]))
         for w in self.plan.get('words', []):
             self.mark(w)
-        for name, lines in self.sections:
+        self.share_rows()
+        for (name, lines), sec in zip(self.sections, self.plan['sections']):
             if not name or name.endswith('?'):
                 self.problems.append(f'section {name or "(unnamed)"}: name it from the musical structure')
+            if sec.get('kind') not in KINDS:
+                self.problems.append(f'section {name}: "kind" is {sec.get("kind")!r}; one of {", ".join(KINDS)} '
+                                     '(it picks the shade; every chorus the same)')
             for ln in lines:
                 for ts in [ln['tokens']] + ln['conts']:
                     if not any(t.get('bold') for t in ts):
                         self.problems.append(f'{name}: the row at bar {ts[0]["bar"]} has no bold key word')
+        self.problems += self.word_problems()
         if not self.plan.get('reviewed'):
             self.problems.append('"reviewed" is not true: finish the plan, then set it')
+
+    def share_rows(self):
+        """A syllable printed in more than one row (sung at one moment by parts with rows of their own) is, in each
+        row, only the parts that row prints it for, plus any of its parts no other row prints it for: so a row's
+        dots, italics and tags do not count the parts whose own row has the word. A syllable in one row is as it was."""
+        cover = {}
+        for _, lines in self.sections:
+            for ln in lines:
+                for ts, f in zip([ln['tokens']] + ln['conts'], [ln['flt']] + ln['cflts']):
+                    for t in ts:
+                        cover.setdefault(t['id'], []).append(set(t['parts']) & f if f is not None else set(t['parts']))
+        for _, lines in self.sections:
+            for ln in lines:
+                changed, groups = False, []
+                for ts, f in zip([ln['tokens']] + ln['conts'], [ln['flt']] + ln['cflts']):
+                    out = []
+                    for t in ts:
+                        cs = cover[t['id']]
+                        if len(cs) < 2:
+                            out.append(t)
+                            continue
+                        mine = set(t['parts']) & f if f is not None else set(t['parts'])
+                        rest = list(cs)
+                        rest.remove(mine)
+                        shown = mine | (set(t['parts']) - set().union(*rest))
+                        out.append(dict(t, parts={p: v for p, v in t['parts'].items() if p in shown}, copy=True))
+                        changed = True
+                    # a key word is bold (and has its emoji) in the row it was chosen in: a shared syllable copied into
+                    # another row's word that is not bold there is plain there ("tapes" + a bold "try,")
+                    word = []
+                    for t in out + [None]:
+                        if t is None or (word and word[-1]['syl'] in ('single', 'end')):
+                            if any(u.get('bold') for u in word) and not all(u.get('bold') for u in word):
+                                for u in word:
+                                    if u.get('copy'):
+                                        u.pop('bold', None)
+                                        u.pop('emoji', None)
+                            word = []
+                        if t is not None:
+                            word.append(t)
+                    groups.append(out)
+                if changed:
+                    ln['tokens'], ln['conts'] = groups[0], groups[1:]
+                    ln['parts'] = set().union(*[set(t['parts']) for g in groups for t in g])
+                    if ln['again']:
+                        ln['parts'] &= ln['flt']
+
+    def word_problems(self):
+        """Every printed line's text, rebuilt from its tokens, is whole words: it starts and ends between words, each
+        syllable that carries on into a next one is followed by a syllable of that word (one of its parts singing
+        it), and no word changes between italic and roman in the middle (a part tag inside a word)."""
+        out = []
+        for name, lines in self.sections:
+            for ln in lines:
+                for ts in [ln['tokens']] + ln['conts']:
+                    where = f'{name}, line at bar {ts[0]["bar"]}'
+                    txt = ''.join(t['text'] + (' ' if t['syl'] in ('single', 'end') else '') for t in ts).strip()
+                    sub = lambda t: not set(t['parts']) >= ln['parts']
+                    if ts[0]['syl'] in ('middle', 'end'):
+                        out.append(f'{where}: starts in the middle of a word ("{ts[0]["text"]}"): "{txt}"')
+                    if ts[-1]['syl'] in ('begin', 'middle'):
+                        out.append(f'{where}: ends in the middle of a word ("{ts[-1]["text"]}"): "{txt}"')
+                    for t, u in zip(ts, ts[1:]):
+                        if t['syl'] in ('begin', 'middle'):
+                            if u['syl'] not in ('middle', 'end') or not set(t['parts']) & set(u['parts']):
+                                out.append(f'{where}: "{t["text"]}" runs into "{u["text"]}", not its word\'s next '
+                                           f'syllable: "{txt}"')
+                            elif sub(t) != sub(u):
+                                out.append(f'{where}: a part tag inside the word at "{t["text"]}{u["text"]}": "{txt}"')
+        return out
 
     def mark(self, w):
         W = self.W
@@ -543,7 +638,8 @@ class Layout:
                 if i is not None and not (i > 0 and s[i - 1] == "'"):
                     s = s[:i] + s[i].upper() + s[i + 1:]
             space = t['syl'] in ('single', 'end') and j < len(ts) - 1
-            out.append([t, s, space, set(t['parts']) != line_parts])
+            # italic: not every part of the row sings it (an "again" row's syllable sung with other parts too is not)
+            out.append([t, s, space, not set(t['parts']) >= set(line_parts)])
         return out
 
     @staticmethod
@@ -677,7 +773,9 @@ class Layout:
             v = max(hcol(a, b) for a, b in zip(e[:-1], e[1:]))
             if best is None or v < best[0]:
                 best = (v, e)
-        cols = [[(name, rows) for name, rows, _, _ in blocks[a:b]] for a, b in zip(best[1][:-1], best[1][1:])]
+        if best is None:      # more columns than sections: one section to a column (fill may still split them)
+            best = (max(tot), tuple(range(len(blocks) + 1)))
+        cols =[[(name, rows) for name, rows, _, _ in blocks[a:b]] for a, b in zip(best[1][:-1], best[1][1:])]
         height = best[0]
         # "whole_sections": true in the plan: never carry a section on into the next column (the type shrinks
         # instead), so repeated sections line up
@@ -863,7 +961,7 @@ FOOTNOTE = ('Dots: who sings the row.  Italic words with a small tag: only those
 
 def layouts(S):
     """The two layouts, each computed once, so every copy of a layout is the same:
-    'page', the letter portrait page in one to three columns (the PDF's first page, and the iPad video);
+    'page', the letter portrait page in one to three columns (the PDF's first page);
     'screen', 1920x1080 in one to four columns (the 16:9 video, and the PDF's second page)."""
     if not hasattr(S, '_layouts'):
         S._layouts = {
@@ -883,7 +981,7 @@ def footnote(cx, L):
 
 
 def pdf(S, out):
-    """Two pages. First, portrait letter: the page to print (and the iPad video's page). Second,
+    """Two pages. First, portrait letter: the page to print. Second,
     landscape letter: the 16:9 video's page, the full width, with the paper below it left empty.
     One file, so nobody downloads the wrong one."""
     lay = layouts(S)
@@ -909,93 +1007,87 @@ def pdf(S, out):
 
 
 SHAPES = {
-    # 16:9, the three-column layout at its own size
+    # 16:9, the three-column layout at its own size (the portrait iPad video was dropped, 2026-12-16)
     'screen': dict(size=(1920, 1080), layout='screen'),
-    # 3:4 for an iPad in portrait: the printed page, scaled to the full width, at the top; the band
-    # left below it carries the bar number
-    'ipad': dict(size=(1536, 2048), layout='page'),
 }
 
 
-def draw_frame(S, L, st, path, featured=None, shape='screen'):
-    """One frame of a lyric video as a PNG (or, with path None, the cairo surface): L (the shape's
-    layout) with st = (lit (token id, part) pairs, bar number) lit and labelled."""
-    W, H = SHAPES[shape]['size']
-    fs = L.fs
-    k = min(W / L.W, H / L.H)
-    band = H - L.H * k                       # below the page: the iPad's bar number goes here
+def draw_frame(S, L, st, path, featured=None, shape='screen', DS=None):
+    """One frame of a lyric video as a PNG (or, with path None, the cairo surface): the memorization lesson's
+    page (memorize/draw.py: each section in a box shaded by its kind, the lesson's header) at the full
+    1920x1080, with no chapter strip; st = (lit (token id, part) pairs, bar number) lit as before, in the colours
+    of every part singing (stacked), or in a part's own video its colour where it sings and grey where only
+    others do. DS: the drawing sheet (memorize.draw.Sheet), made once per video."""
+    from memorize import draw as D
+    DS = DS or D.Sheet(S.path, S=S)
     act, bar = st
-    surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H)
-    cx = cairo.Context(surf)
-    cx.set_source_rgb(1, 1, 1)
-    cx.paint()
-    cx.save()
-    cx.translate((W - L.W * k) / 2, 0)
-    cx.scale(k, k)
     by = {}
     for tid, p in act:
         by.setdefault(tid, []).append(p)
-    for tid, ps in by.items():
-        if featured is None:
-            L.highlight(cx, tid, [S.colours[p] for p in S.W.sort_parts(ps)])
-        else:
-            L.highlight(cx, tid, [S.colours[featured] if featured in ps else GREY])
-    L.draw(cx)
-    if shape == 'ipad':
-        footnote(cx, L)
-    cx.restore()
-    # the bar number, and whose video it is: in the header on the 16:9 screen, below the page on
-    # the iPad
-    size = fs * 0.7 * k if shape == 'screen' else min(band * 0.45, 30)
-    y = L.head_y * k if shape == 'screen' else H - band / 2 + size * 0.35
-    cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
-    cx.set_font_size(size)
-    bits = []
-    if bar is not None:
-        bits.append((f'bar {bar}', '#8a8a8a', False))
-    if featured is not None:
-        bits.append((f'{S.short(featured)} in colour, other parts grey', S.colours[featured], True))
-    if shape == 'screen':
-        # between the title and the legend: the bar number in a slot as wide as the widest, then
-        # whose video it is; smaller type if they do not fit
-        lo, hi = (L.title_right + fs) * k, (L.legend_left - fs) * k
-
-        def adv(s, b):
-            cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL,
-                                cairo.FONT_WEIGHT_BOLD if b else cairo.FONT_WEIGHT_NORMAL)
-            cx.set_font_size(size)
-            return cx.text_extents(s).x_advance
-        while True:
-            wbar = max(adv(f'bar {n}', False) for n in set(S.W.numbers))
-            tot = wbar + sum(size * 1.5 + adv(s, b) for s, c, b in bits if b)
-            if tot <= hi - lo or size < 10:
-                break
-            size *= 0.95
-        x = (lo + hi) / 2 - tot / 2
-        for s, c, b in bits:
-            adv(s, b)
-            cx.set_source_rgb(*rgb(c))
-            cx.move_to(x if not b else x + wbar + size * 1.5, y)
-            cx.show_text(s)
-    else:
-        x = 34 * k
-        for s, c, b in bits:
-            cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL,
-                                cairo.FONT_WEIGHT_BOLD if b else cairo.FONT_WEIGHT_NORMAL)
-            cx.set_source_rgb(*rgb(c))
-            cx.move_to(x, y)
-            cx.show_text(s)
-            x += cx.text_extents(s).x_advance + size * 1.5
+    lights = {tid: ([S.colours[p] for p in S.W.sort_parts(ps)] if featured is None else
+                    [S.colours[featured] if featured in ps else GREY]) for tid, ps in by.items()}
+    v = D.View(lights=lights, shade=1.0, bar=bar,
+               header=f'{S.short(featured)} in colour, other parts grey' if featured is not None else '',
+               header_colour=S.colours[featured] if featured is not None else '#B8540A')
+    surf = D.draw(DS, v)
     if path is None:
         return surf
     surf.write_to_png(path)
 
 
+def lights_problems(S, DS, st, featured, img, unlit):
+    """What a drawn lyric frame lights wrongly, rebuilt from the state's (token, part) pairs and the plan's parts,
+    not from draw_frame: each lit syllable's bands (every singing part's colour, stacked in score order; in a part's
+    own video that part's colour where it sings, grey where only others do), sampled inside
+    the band, on its background in the middle of the box, and compared with the unlit frame blended at the band's
+    alpha; every other syllable unlit there.
+    img, unlit: HxWx3 uint8 arrays of the frame and of the same page with nothing lit."""
+    act, _ = st
+    sing = {}
+    for tid, p in act:
+        sing.setdefault(tid, set()).add(p)
+    fs, k = DS.L.fs, DS.k
+    out = []
+    for tid, bxs in DS.L.boxes.items():
+        ps = sing.get(tid)
+        if ps is None:
+            want = None
+        elif featured is None:
+            want = [S.colours[p] for p in S.W.names if p in ps]
+        else:
+            want = [S.colours[featured] if featured in ps else GREY]
+        for x0, y, x1 in bxs[:1]:
+            top, bot = y - fs * 0.86, y + fs * 0.3
+            n = len(want) if want else 1
+            for j in range(n):
+                # sampled where the unlit page is light (not a letter), in the middle 60% of the box (clear of a
+                # neighbouring syllable's band reaching in from either side) and of the stripe
+                hh = (bot - top) / n
+                ys = range(int((top + (j + 0.25) * hh) * k) + 1, int((top + (j + 0.75) * hh) * k))
+                xs = range(int(DS.ox + (x0 + 0.2 * (x1 - x0)) * k), int(DS.ox + (x1 - 0.2 * (x1 - x0)) * k) + 1)
+                if not len(ys) or not len(xs):
+                    continue
+                ub = unlit[ys.start:ys.stop, xs.start:xs.stop].reshape(-1, 3).astype(float)
+                ib = img[ys.start:ys.stop, xs.start:xs.stop].reshape(-1, 3).astype(float)
+                light = ub.min(1) > 150
+                if light.sum() < 3:
+                    continue
+                exp = ub[light] if want is None else ub[light] * 0.45 + np.array(rgb(want[j])) * 255 * 0.55
+                got = ib[light]
+                err = np.median(np.abs(got - exp).max(1))
+                got, exp = np.median(got, axis=0), np.median(exp, axis=0)
+                if err > 8:
+                    t = DS.tok[tid]
+                    out.append(f'bar {t["bar"]} "{t["text"]}": ' + ('lit, should be unlit' if want is None else
+                               f'band {j + 1} of {n} is {tuple(int(v) for v in got)}, should be '
+                               f'{" + ".join(want)} ({tuple(int(v) for v in exp)})'))
+    return out
+
+
 def video(S, wins, bars, mp3, out, featured=None, crf=20, shape='screen'):
     """The sheet with each syllable lit while it is sung: in the colours of every part singing it
     (stacked), or in a part's own video, that part's colour where it sings and grey where only others
-    do. shape 'screen': 1920x1080, its own columns. shape 'ipad': 1536x2048 (3:4 portrait), exactly the
-    printed page. wins: (audio start, audio end, token id, part name). bars: (audio time, bar
+    do. shape 'screen': 1920x1080, its own columns, drawn as the memorization lesson draws the sheet. wins: (audio start, audio end, token id, part name). bars: (audio time, bar
     number) for the bar number shown. One frame per change, exact to the millisecond."""
     dur = float(subprocess.run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0',
                                 mp3], capture_output=True, text=True).stdout)
@@ -1028,16 +1120,29 @@ def encode(S, segs_, audio, out, dur, featured=None, crf=20, shape='screen', cop
     end_ms = int(round(1000 * dur))
     tmpd = tempfile.mkdtemp(prefix='lyric_video_')
     lines, files = ['ffconcat version 1.0'], {}
+    from memorize import draw as D
+    DS = D.Sheet(S.path, S=S)
     with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
         futs = []
         for j, (ms, st) in enumerate(segs_):
             if st not in files:
                 files[st] = os.path.join(tmpd, f'{len(files):06d}.png')
-                futs.append(pool.submit(draw_frame, S, L, st, files[st], featured, shape))
+                futs.append(pool.submit(draw_frame, S, L, st, files[st], featured, shape, DS))
             nxt = segs_[j + 1][0] if j + 1 < len(segs_) else end_ms
             lines += [f"file '{files[st]}'", 'option framerate 1000', f'duration {(nxt - ms) / 1000:.3f}']
         for f in futs:
             f.result()
+    # every distinct frame's lights against the state it was drawn for (rebuilt from the plan's parts)
+    from PIL import Image
+    unlit = np.asarray(Image.open(files[segs_[0][1]]).convert('RGB')) if not segs_[0][1][0] else \
+        np.asarray(Image.frombuffer('RGBA', (W, H), bytes(draw_frame(S, L, ((), None), None, featured, shape, DS)
+                                                          .get_data()), 'raw', 'BGRA', 0, 1).convert('RGB'))
+    bad = []
+    for st, fn in files.items():
+        bad += [f'{st[1] and "bar " + str(st[1]) or "start"}: {x}'
+                for x in lights_problems(S, DS, st, featured, np.asarray(Image.open(fn).convert('RGB')), unlit)]
+    print(f'   check, lights: {len(files)} frames, ' + (f'{len(bad)} wrong: ' + '; '.join(bad[:8]) if bad else
+          'every syllable lit as its parts sing it (rebuilt from the plan), the rest unlit'))
     lines += [f"file '{files[segs_[-1][1]]}'", 'option framerate 1000']
     lst = os.path.join(tmpd, 'frames.ffconcat')
     open(lst, 'w').write('\n'.join(lines) + '\n')

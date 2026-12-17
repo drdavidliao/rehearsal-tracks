@@ -35,7 +35,11 @@ def load(tk, path):
     honour @place on an MEI verse, and a note's MusicXML id survives into MEI:
     give the notes ids, load, mark those verses above, load the MEI.
     """
-    xml = open(path, encoding='utf-8').read()
+    load_xml(tk, open(path, encoding='utf-8').read())
+
+
+def load_xml(tk, xml):
+    """load() for MusicXML in hand (carols/render.py draws each line this way)"""
     if 'placement="above"' not in xml or '<lyric' not in xml:
         tk.loadData(xml)
         return

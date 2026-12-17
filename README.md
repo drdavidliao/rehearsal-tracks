@@ -221,14 +221,20 @@ own video, only that part lights up and everyone else is grey.
 
 The lyric sheet comes with the videos: every part's words on one page
 (`Shenandoah - lyric sheet.pdf`: the portrait page to print first, then a
-landscape copy of the video's page), and beside each video two more with each syllable
-lighting up as it's sung: `Shenandoah - Balanced, lyrics.mp4` for a screen, and
-`Shenandoah - Balanced, lyrics, iPad.mp4`, the printed page in portrait for an
-iPad in a music folder.
+landscape copy of the video's page), and beside each video one more with each syllable
+lighting up as it's sung, `Shenandoah - Balanced, lyrics.mp4`, drawn like the
+memorization lessons: each section in a box shaded by its kind (every chorus the
+same colour).
 Dots before each line show who sings it; one bold word per line, with an emoji,
 gives the eye somewhere to land. The first time round, Claude drafts the sheet's
 plan, names the sections from the music (not the words) and picks the bold words
 before rendering; the plan stays in the song's folder.
+
+The screens can be laid out before the tracks exist: ask for the video layout
+first, and Claude draws every screen unlit to compare with the PDF, plus test
+frames timed by the score's own tempo marks, and the lyric video's and memorization
+lesson's pages ("plates", checked for missing rows and overlaps). Only the timing waits
+for the audio.
 
 <a id="revoice-recorded-tracks"></a>
 
@@ -340,16 +346,17 @@ tried it on Windows yet.
 | `SKILL.md` | The whole method, start to finish. The ten scripts below are printed inside it in full, so it is self-contained. | — |
 | `chorale/` | The piece-independent half, as an importable package: event model, score-text parser, voice collapsing, MusicXML emission, print layout, the bench builder. See `chorale/README.md`. | see below |
 | `scanproof/` | Proofreads a hand transcription (score text or MusicXML) against the scan it was typed from, every staff of every bar from the pixels: pitches, notehead kind, note values from beams and flags, accidentals, dots. Writes review sheets, labelled zooms, and question images that put the scan above the transcription's rendering. See `scanproof/README.md`. | `numpy`, `scipy`, `pillow`; `verovio`, `cairosvg` for questions |
-| `check_pdf_type.py` | Is this PDF vector (read it directly) or a scan (needs OMR)? | `pdfplumber` |
+| `check_pdf_type.py` | Is this PDF vector (read it directly) or a scan (needs OMR)? Names each music font and where its glyphs are mapped. | `pdfplumber` |
 | `find_performer_instructions.py` | Lists the "Solo", "Basses only", "unis." text that says *who sings*. These never survive OMR and are invisible to every other check. | `pdfplumber` |
 | `musicxml_qc.py` | Pre-synthesis QC: bar lengths, lyrics, octave jumps, clef flips. | stdlib |
 | `cantai_mode.py` | Post-processes a finished file for Cantai: divided parts split, drum sounds named; the retired melisma workaround behind `--break-melismas`. Not for printing. | stdlib |
 | `lyric_collisions.py` | Renders a laid-out score and reports syllables that would overlap, so bars-per-system is chosen by measurement rather than by squinting. | `verovio`, `lxml` |
-| `verify.py` | Runs every Step 5 check on a finished MusicXML (against the PDF when given one) and prints a PASS / FAIL / MANUAL / N/A / NOT RUN table for the handback. A check that could not run says so rather than disappearing. | `lxml`; `pdfplumber` with `--pdf` |
+| `verify.py` | Runs every Step 5 check on a finished MusicXML (against the PDF when given one) and prints a PASS / FAIL / MANUAL / N/A / NOT RUN table for the handback. A check that could not run says so rather than disappearing. | `lxml`; `pdfplumber`, `pypdf`, `fonttools` and `music_fonts.py` beside it with `--pdf` |
 | `rehearsal_mix.py` | Mixes the whole rehearsal-track set from the stems: predominant-left per part, plus plain, panned and 3D Balanced. | `numpy`, `ffmpeg`; `slab` for 3D |
 | `score_video.py` | Follow-along videos: the closed score with each note, word and rest lighting up in its part's colour over a rehearsal mp3, timed like `stem_vs_score.py` and with the drift measured. | `verovio`, `cairosvg`, `lxml`, `numpy`, `pillow`, `fonttools`, `brotli`, `ffmpeg`; `stem_vs_score.py` beside it |
 | `lyric_sheet.py` | The lyric sheet made with the follow-along videos: every part's words on one printable page, and a video of that page per mp3 with each syllable lit in the colours of the parts singing it. Drafts the plan (sections, rows, bold words) and prints the melody bar by bar for naming sections. | `pycairo`, `pillow`, `numpy`, `lxml`, Noto Color Emoji; `score_video.py` beside it |
 | `stem_vs_score.py` | Checks exported audio stems against the MusicXML they came from and reports, by bar, phrases the audio leaves silent and rests it fills. | `numpy`, `ffmpeg` |
+| `music_fonts.py` | What each glyph of a non-SMuFL music font in a vector PDF is (Finale's Maestro, Petrucci, MaestroPercussion; Overture's AloisenNew), as SMuFL names; `verify.py` and `completeness_check.py` read those fonts through it. | `pdfplumber`, `pypdf`, `fonttools` |
 | `dorico_reader.py` | Reads a Dorico vector PDF (open SATB score, piano on two staves) straight into MusicXML: notes, ties, slurs, lyrics and their extender lines, dynamics, hairpins, chord symbols. | `pdfplumber`; `chorale/` to finish |
 | `mixset/` | A human singer's finished practice set (Balanced, accompaniment, Predominant and Muted mixes, no stems): lines the files up, shows which voice each mix features where, splices a part's track from the set's other mixes, and retimes existing follow-along videos onto the new audio through a measured time map. See `mixset/README.md`. | `librosa`, `soundfile`, `scipy`, `ffmpeg`; `matplotlib` for plots |
 | `dance/` | Practice videos for a dance number from a text table of steps: each dancer's own feet from above for a phone, everyone on one still floor, and a rehearsal film steadied and drawn as stick figures, with checks that read the videos back. Comes with an invented example. See `dance/README.md`. | `numpy`, `scipy`, `opencv-python`, `pillow`, `ffmpeg`; `rubberband` for slowed videos |
@@ -379,8 +386,10 @@ python3 stem_vs_score.py score.musicxml "Tenor 1=Tenor 1.wav" "Bass=Bass.wav"
 python3 stem_audit.py score.musicxml "Tenor 1=Tenor 1.wav" "Bass=Bass.wav" "Piano=Piano.wav"
 python3 rehearsal_mix.py "Shenandoah" out/ "Bass=Bass.wav" "Baritone=Baritone.wav" "Tenor 2=Tenor 2.wav" "Tenor 1=Tenor 1.wav"
 python3 score_video.py "Shenandoah (Cantai).musicxml" "Shenandoah - Balanced.mp3" "Shenandoah - (Tenor 2) predominant-left.mp3" --display Shenandoah.musicxml
+python3 score_video.py "Shenandoah (Cantai).musicxml" --display Shenandoah.musicxml -o frames/ --proof frames/proof --stills 20,75   # no mp3 yet
 python3 lyric_sheet.py structure Shenandoah.musicxml
 python3 lyric_sheet.py pdf "Shenandoah - lyric sheet plan.json"
+python3 -m memorize.plates "Shenandoah - lyric sheet plan.json"    # lyric video and lesson pages, no audio
 python3 -m chorale.bench score.musicxml -o bench/ --beats 8 --bars-per-system 4
 python3 -m lesson Shenandoah.musicxml --pdf "Shenandoah - Full score.pdf" --pages 1-13 --rhythm slow
 python3 -m chorale.instructions revoicing.json score.txt T1,T2,B1,B2

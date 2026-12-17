@@ -86,7 +86,7 @@ def finalize(line, tag, nbars):
             if all(h['tie_stop'] for h in held):
                 e['lyric']['extend'] = False
     for i, e in enumerate(flat):
-        if e['pitches'] and not e['lyric'] and not e['tie_stop']:
+        if e['pitches'] and not e['lyric'] and not e['tie_stop'] and not e.get('tied_in'):   # tied_in: a {tieNN} target
             k = i - 1
             while k >= 0 and flat[k]['pitches'] and not flat[k]['lyric']:
                 k -= 1

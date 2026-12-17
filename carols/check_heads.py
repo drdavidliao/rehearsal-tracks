@@ -59,6 +59,18 @@ def main():
     if hashlib.md5(open(pdf, 'rb').read()).hexdigest() != md5:
         sys.exit(f'{pdf} is not the source: its checksum differs from @source')
     page_bars, small = [], 0
+    # a scan (no text layer, the music an image) has nothing these checks can read: it is proofread by eye (SKILL.md 1.2)
+    import pdfplumber as _pp
+    with _pp.open(c.meta['source'].split(None, 2)[2]) as _d:
+        _pages = [int(x) for x in re.findall(r'\d+', c.meta['source'].split()[0])]
+        _pages = range(_pages[0], _pages[-1] + 1)
+        # a scan: each page one big image, with no staff lines drawn (a few header characters may be text)
+        def _scanned(pg):
+            area = pg.width * pg.height
+            return any(im['width'] * im['height'] > 0.5 * area for im in pg.images) and len(pg.lines) + len(pg.rects) < 40
+        if not any(_d.pages[i - 1].chars for i in _pages) or all(_scanned(_d.pages[i - 1]) for i in _pages):
+            print('the source is a scan: not checked here; proofread it by eye (SKILL.md 1.2)')
+            return 2
     clefs = [clef for clef, _ in c.staves]
     for pg in pages(page):
         first = len(page_bars)
