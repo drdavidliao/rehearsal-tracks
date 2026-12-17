@@ -3255,6 +3255,12 @@ Seven things that cost time:
   It ignores `@font-face`, so the metronome-mark note is a box until Leipzig is
   installed (8.4; on a Mac in `~/Library/Fonts`, which cairo reads there); the
   script does that itself when fonttools and brotli are there.
+- **cairo's letter advances are wrong where a glyph's ink overhangs** (Homebrew
+  cairo 1.18, Quartz fonts): it reports the ink width, so Times Italic f is
+  0.572 em for 0.278, and cairosvg, which sets text letter by letter, printed
+  "al f ine" (17 Dec 2026). `render_png` takes advances from the font file
+  (`_fix_text_advances`). Look at a still with italic words after any change to
+  fonts or the cairo install.
 
 **Variable frame rate.** The video has one frame per change of lights or page,
 shown from the exact millisecond of the change: about 1,000 frames for 4:48
