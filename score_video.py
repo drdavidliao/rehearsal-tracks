@@ -1642,9 +1642,67 @@ def install_smufl_font():
         print(f'note: could not install the Leipzig font ({e}); metronome marks may show a box')
 
 
+_ADV = {}
+
+
+def _font_advances(ctx):
+    """The (cmap, hmtx, unitsPerEm) of the font file cairo's current toy face stands for, found by fc-match;
+    None when fc-match answers with another family (a fallback), so cairo's own figures are kept."""
+    ff = ctx.get_font_face()
+    try:
+        key = (ff.get_family(), ff.get_slant(), ff.get_weight())
+    except Exception:                                           # not a toy face
+        return None
+    if key not in _ADV:
+        _ADV[key] = None
+        try:
+            from fontTools.ttLib import TTFont
+            pat = f"{key[0]}:{'italic' if key[1] else 'roman'}:{'bold' if key[2] else 'regular'}"
+            fam, path, idx = subprocess.run(['fc-match', '-f', '%{family}|%{file}|%{index}', pat],
+                                            capture_output=True, text=True).stdout.split('|')
+            if key[0].lower() in [f.strip().lower() for f in fam.split(',')]:
+                f = TTFont(path, fontNumber=int(idx or 0), lazy=True)
+                _ADV[key] = (f.getBestCmap(), f['hmtx'], f['head'].unitsPerEm)
+        except Exception:
+            pass
+    return _ADV[key]
+
+
+def _fix_text_advances():
+    """cairosvg sets text a letter at a time, moving on by cairo's x_advance. Homebrew cairo 1.18 on a Mac
+    (Quartz fonts) reports a glyph's ink width there whenever the ink sticks out past the advance: Times Italic
+    f came out 0.572 em instead of 0.278, so "al fine" printed "al f ine" (17 Dec 2026; also italic j d p x y,
+    many italic capitals, roman f a little). Take each letter's advance from the font file instead, and correct a
+    whole string's width the same way, since centred text (lyrics, tempo words) is centred on it."""
+    import cairocffi
+    if getattr(cairocffi.Context, '_advances_fixed', False):
+        return
+    orig = cairocffi.Context.text_extents
+
+    def text_extents(self, text):
+        e = orig(self, text)
+        fa = _font_advances(self) if text else None
+        if not fa:
+            return e
+        cmap, hmtx, u = fa
+        size = self.get_font_matrix()[0]
+        over = []
+        for ch in text:
+            g = cmap.get(ord(ch))
+            if g is None:
+                return e
+            over.append(orig(self, ch)[4] - hmtx[g][0] / u * size)
+        # the last letter's excess moves only the pen, not the ink
+        return (e[0], e[1], e[2] - sum(over[:-1]), e[3], e[4] - sum(over), e[5])
+
+    cairocffi.Context.text_extents = text_extents
+    cairocffi.Context._advances_fixed = True
+
+
 def render_png(svg_bytes, W, H):
     import cairosvg
     from PIL import Image
+    _fix_text_advances()
     png = cairosvg.svg2png(bytestring=svg_bytes, output_width=W, output_height=H, background_color='white')
     return np.asarray(Image.open(io.BytesIO(png)).convert('RGB'))
 
