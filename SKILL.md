@@ -2869,6 +2869,20 @@ to encoder noise (−33 to −41 dB) and the base mix elsewhere.
 **Record it in the song folder** (`_notes/NOTES.md` in the set's folder): every joint in seconds,
 every gain, which mix each part's track comes from, and the time map (10.4).
 
+### 9.7 Credits a sound library's licence requires (`credits.md`)
+
+`credits.md` holds the exact credit lines, each under a short name ("the Salamander credit"). Copy the line from there;
+never retype or reword it. A library author's name printed because the licence requires it is the one exception to the
+no-names rule above.
+
+- **Ask which piano played** when a set's piano came from Sibelius or another sampler and nothing on record says. Add
+  the credit only when that library is in the audio: a publisher's recording, Pianoteq or Sibelius's own sounds don't
+  get it.
+- **MP4:** a footer in small plain text, legible at phone size, clear of the music and words, on the title or end card
+  for a few seconds or throughout. `score_video.py` has no option for this yet. Look at a rendered frame to check it.
+- **MP3/M4A:** the comment tag (`-metadata comment="..."`), read back with `ffprobe`.
+- **Wherever it is posted:** the same line in the description.
+
 ## Step 10 — Follow-along score videos
 
 **Every MP4 is written fragmented, then finished with `+faststart`** (`mp4out.py`: `FRAG` on the encode, `finalize()`
