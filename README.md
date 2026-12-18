@@ -4,7 +4,7 @@ Turning sheet music into files a community chorus can rehearse from — rehearsa
 tracks, revoicings, printable parts.
 
 **The work happens in a conversation with Claude**, following the method written
-down in `SKILL.md`. You attach a file and type a sentence. You do not have to run
+down in `SKILL.md` and `steps/`. You attach a file and type a sentence. You do not have to run
 any of the scripts in this repository yourself — Claude does that. The nine
 sentences below are the ones worth knowing.
 
@@ -347,7 +347,8 @@ tried it on Windows yet.
 
 | File | What it does | Needs |
 |---|---|---|
-| `SKILL.md` | The whole method, start to finish. | — |
+| `SKILL.md` | The rules for every job, which files to open for which job, and an index of the method's sections. | — |
+| `steps/` | The method itself, one file per step, opened when a job needs it. | — |
 | `chorale/` | The piece-independent half, as an importable package: event model, score-text parser, voice collapsing, MusicXML emission, print layout, the bench builder. See `chorale/README.md`. | see below |
 | `scanproof/` | Proofreads a hand transcription (score text or MusicXML) against the scan it was typed from, every staff of every bar from the pixels: pitches, notehead kind, note values from beams and flags, accidentals, dots. Writes review sheets, labelled zooms, and question images that put the scan above the transcription's rendering. See `scanproof/README.md`. | `numpy`, `scipy`, `pillow`; `verovio`, `cairosvg` for questions |
 | `check_pdf_type.py` | Is this PDF vector (read it directly) or a scan (needs OMR)? Names each music font and where its glyphs are mapped. | `pdfplumber` |
@@ -366,6 +367,21 @@ tried it on Windows yet.
 | `dance/` | Practice videos for a dance number from a text table of steps: each dancer's own feet from above for a phone, everyone on one still floor, and a rehearsal film steadied and drawn as stick figures, with checks that read the videos back. Comes with an invented example. See `dance/README.md`. | `numpy`, `scipy`, `opencv-python`, `pillow`, `ffmpeg`; `rubberband` for slowed videos |
 | `lesson/` | Note-learning lesson plans: the checklist PDF and the marked score (`python3 -m lesson`). | `reportlab`, `pypdf`, `pdfplumber`, DejaVu fonts |
 | `stem_audit.py` | Audits a whole set of stems against the MusicXML they came from: silent stretches of written notes (Cantai's unfinished rendering), a stem singing another part's line (the export plug-in's leak), stems holding the same audio, and the basic file checks. | `numpy`, `ffmpeg` |
+
+## Scripts
+
+What each needs: `check_pdf_type.py` and `find_performer_instructions.py` need only
+`pdfplumber`; `musicxml_qc.py` and `cantai_mode.py` need only the standard
+library; `lyric_collisions.py` needs `verovio` and `lxml`; `stem_vs_score.py`
+and `stem_audit.py` need `numpy` and `ffmpeg`; `verify.py` needs `lxml`, plus `pdfplumber` with
+`--pdf` and `verovio` and `cairosvg` with `--render`, and calls
+`musicxml_qc.py`, `find_performer_instructions.py` and `lyric_collisions.py`, and imports `music_fonts.py` (which needs `pypdf` and
+`fonttools` only for a font read by glyph name, such as AloisenNew); `rehearsal_mix.py` needs `numpy`, `ffmpeg` with
+libmp3lame, and `slab` for the 3D track; `score_video.py` needs `verovio`,
+`cairosvg`, `lxml`, `numpy`, `pillow`, `fonttools`, `brotli` and `ffmpeg` with
+libx264, and imports `stem_vs_score.py`, `verify.py` and `lyric_sheet.py`; `lyric_sheet.py` needs `pycairo`, `pillow`, `numpy`, `lxml`, the Noto
+Color Emoji font and one of Carlito, Lato or Liberation Sans, and imports `score_video.py`; `dance_sync.py` needs `numpy`, `librosa` and `ffmpeg` with
+libx264.
 
 ## Setup
 
