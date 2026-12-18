@@ -153,6 +153,13 @@ def rgb(h):
 TOC_H = 64          # the chapter strip along the bottom; the page is scaled to fit above it
 
 
+def pen(cx, x, y):
+    """Move to (x, y) with the baseline on a whole pixel of the frame: cairo cuts a pixel row off the top of letters
+    whose baseline falls between two. Moves text by half a pixel at most."""
+    dx, dy = cx.user_to_device(x, y)
+    cx.move_to(*cx.device_to_user(dx, round(dy)))
+
+
 def draw(sh, v, path=None):
     LAST.clear()
     surf = cairo.ImageSurface(cairo.FORMAT_RGB24, W, H)
@@ -285,7 +292,7 @@ def page(cx, sh, v):
                                 cairo.FONT_WEIGHT_BOLD if bold else cairo.FONT_WEIGHT_NORMAL)
             cx.set_font_size(size * (fit[0] if i == 0 else 1.0))
             cx.set_source_rgba(*rgb(colour), a)
-            cx.move_to(x, y)
+            pen(cx, x, y)
             cx.show_text(s)
         elif it[0] == 'emoji':
             _, x, y, ch, size = it
@@ -354,7 +361,7 @@ def toc(cx, v):
             return
         cx.set_source_rgb(*rgb('#ffffff' if cur else '#55524a'))
         tx, ty = (x0 + x1) / 2 - w / 2, (top + bot) / 2 + size * 0.35
-        cx.move_to(tx, ty)
+        pen(cx, tx, ty)
         cx.show_text(lab)
         e = cx.text_extents(lab)
         LAST['chips'].append((lab, (tx + e.x_bearing, ty + e.y_bearing, tx + e.x_bearing + e.width, ty + e.y_bearing + e.height)))
@@ -373,7 +380,7 @@ def toc(cx, v):
         cx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cx.set_font_size(15)
         cx.set_source_rgb(*rgb('#55524a'))
-        cx.move_to(X(t0) + 12, y0 + 22)
+        pen(cx, X(t0) + 12, y0 + 22)
         cx.show_text(label)
         e = cx.text_extents(label)
         LAST['chips'].append((label, (X(t0) + 12 + e.x_bearing, y0 + 22 + e.y_bearing,
@@ -458,7 +465,7 @@ def header(cx, sh, v, fit):
     boxes = []
     cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
     cx.set_source_rgb(*rgb('#8a8a8a'))
-    cx.move_to(x, y)
+    pen(cx, x, y)
     cx.show_text(bar)
     if bar:
         e = cx.text_extents(bar)
@@ -467,7 +474,7 @@ def header(cx, sh, v, fit):
         cx.select_font_face(L.font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cx.set_source_rgb(*rgb(v.header_colour))
         xh = x + wb + size * 1.5
-        cx.move_to(xh, y)
+        pen(cx, xh, y)
         cx.show_text(v.header)
         e = cx.text_extents(v.header)
         boxes.append(('label', v.header, (xh + e.x_bearing, y + e.y_bearing, xh + e.x_bearing + e.width,
@@ -487,7 +494,7 @@ def caption(cx, s):
     cx.set_source_rgba(0.1, 0.1, 0.12, 0.82)
     cx.fill()
     cx.set_source_rgb(1, 1, 1)
-    cx.move_to(x, H - 29)
+    pen(cx, x, H - 29)
     cx.show_text(s)
 
 
@@ -520,7 +527,7 @@ class Card:
         cx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         cx.set_font_size(34)
         cx.set_source_rgba(0.15, 0.15, 0.2, a)
-        cx.move_to(x0 + 40, y0 + 56)
+        pen(cx, x0 + 40, y0 + 56)
         cx.show_text(self.title)
         # the sheet's columns: sections in the left column of the sheet go left on the card
         mid = sh.ox + sh.L.W * sh.k / 2
@@ -542,7 +549,7 @@ class Card:
                 cx.select_font_face(font, cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
                 cx.set_font_size(19)
                 cx.set_source_rgba(*shade, a)
-                cx.move_to(x, y)
+                pen(cx, x, y)
                 cx.show_text(s['name'].upper())
                 y += 12
                 top = y
@@ -569,7 +576,7 @@ class Card:
                             cx.fill()
                         if not self.emoji_only:
                             cx.set_source_rgba(0.12, 0.12, 0.16, a)
-                            cx.move_to(xx, y)
+                            pen(cx, xx, y)
                             cx.show_text(txt)
                             xx += cx.text_extents(txt).x_advance + 8
                         em = t_last.get('emoji')
