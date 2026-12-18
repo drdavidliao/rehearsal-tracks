@@ -1488,8 +1488,10 @@ The Cantai file is the print-faithful file made fit for Sibelius's Cantai singer
   mf at each staff's first note so the level after matches the level before, and a keyboard staff with no
   dynamics of its own follows the part's. Marks go above staff 1 and below staff 2, so each applies only to its
   own staff. Real dynamic marks, not the `<note dynamics>` velocity attribute, because whether Sibelius reads that
-  on import is unknown. Drum rolls are left alone. `--keep-tremolo-level` turns it off. Not yet heard: listen to
-  the first tremolo after importing.
+  on import is unknown. At p the three-stroke tremolo still hammered, if less loudly: the 32nds come about 23 a
+  second at ♩=174. So a tremolo of more than two strokes also gets two (16ths, nearer a pianist's shake; chosen
+  over pp, and over plain held notes, 2026-12-17). Drum rolls are left alone. `--keep-tremolo-level` turns all
+  of it off. Listen to the first tremolo after importing.
 - Respelled vocables and contractions (below), in the Cantai file only.
 
 ### Divisi: one singer per part
@@ -4634,7 +4636,8 @@ What it changes in every part without words that has tremolos (a piano), unless 
   * Tremolos softened. Sibelius plays a tremolo as a stream of 32nds at the dynamic in force, which through a whole
     bar hammers far above the part (The Time Warp m124). Each run of tremolo notes on a staff gets a dynamic two
     steps below the one in force (mf -> p; a part that prints no dynamic gets mf at each staff's first note), and
-    the dynamic in force is written again where the run ends; a staff with no dynamics of its own follows the part's. Placed above staff 1, below staff 2, so
+    the dynamic in force is written again where the run ends; a staff with no dynamics of its own follows the part's.
+    A tremolo of more than two strokes gets two: still a hammering at p as 32nds, so 16ths. Placed above staff 1, below staff 2, so
     Sibelius applies each to its own staff only.
 Prints one line per change.  Standard library only.
 """
@@ -4919,6 +4922,8 @@ def map_drums(root, part, drum_map, log):
 
 LEVELS = ['ppp', 'pp', 'p', 'mp', 'mf', 'f', 'ff', 'fff']
 TREMOLO_DROP = 2        # steps below the dynamic in force (mf -> p)
+TREMOLO_STROKES = 2     # most strokes kept: Sibelius plays 3 as 32nds (~23 a second at 174 bpm, still a hammering
+                        # at p, heard 2026-12-17), 2 as 16ths, nearer a pianist's shake
 DEFAULT_LEVEL = 'mf'    # written at the staff's first note when the part prints no dynamic before a tremolo
 
 def timeline(part):
@@ -4963,7 +4968,8 @@ def soften_tremolos(part, pname, log):
     """Sibelius plays a tremolo as a stream of 32nds, every one at the level of the dynamic in force: through a whole
     bar at a fast tempo it hammers far above the rest of the part (The Time Warp m124, 2026-12-17). A pianist plays
     it as a light shake. So in a part without words, each run of tremolo notes on a staff is marked TREMOLO_DROP
-    steps below the dynamic in force there, and that dynamic is written again where the run ends."""
+    steps below the dynamic in force there, and that dynamic is written again where the run ends; and no tremolo keeps
+    more than TREMOLO_STROKES strokes."""
     tl = timeline(part)
     trem = [(m, i, t, s, e) for m, i, t, s, e in tl if e.tag == 'note' and e.find('chord') is None
             and e.find('notations/ornaments/tremolo') is not None]
@@ -5024,6 +5030,13 @@ def soften_tremolos(part, pname, log):
             elif restore and not printed:
                 raise SystemExit(f'{done}: no note on staff {s} where the tremolo ends - place the {level} by hand')
             log.append(done)
+    slowed = {}
+    for m, i, t, s, e in trem:
+        tr = e.find('notations/ornaments/tremolo')
+        if tr.text and tr.text.strip().isdigit() and int(tr.text) > TREMOLO_STROKES:
+            slowed[m.get('number')] = tr.text.strip(); tr.text = str(TREMOLO_STROKES)
+    if slowed:
+        log.append(f'{pname}: tremolo strokes -> {TREMOLO_STROKES} in m' + ', m'.join(slowed))
     for m, el, dr in inserts:
         dr.attrib.pop('_note')
         m.insert(list(m).index(el), dr)
