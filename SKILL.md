@@ -1492,6 +1492,25 @@ The Cantai file is the print-faithful file made fit for Sibelius's Cantai singer
   second at ♩=174. So a tremolo of more than two strokes also gets two (16ths, nearer a pianist's shake; chosen
   over pp, and over plain held notes, 2026-12-17). Drum rolls are left alone. `--keep-tremolo-level` turns all
   of it off. Listen to the first tremolo after importing.
+- **One caesura per gap.** Sibelius plays a caesura by lengthening the whole bar, every staff at once, after the
+  current beat or the shortest note sounding at the mark (Sibelius Reference, "Caesuras and Breath Marks"). A print
+  puts `//` on every staff, and MusicXML hangs each on the note before the gap: in a TTBB ballad's bar 14 the Basses'
+  dotted half carried it at beat 1 and Tenor 2's quarter at beat 3, for one gap after beat 3 (reported as wrong in
+  Sibelius 2026-12-18; the cause is read from the manual, not yet heard). `cantai_mode.py` keeps one mark per
+  gap, on the note that starts last, and removes the rest; the print-faithful file keeps them all.
+  `--keep-caesuras` turns it off. One caesura is still no guarantee with Cantai: in a ballad's export with a fermata
+  and one caesura on beat 3, the four voices sang beat 4 at once and paused after it, while the piano paused first
+  and played beat 4 two seconds later. Check that bar in every stem, voices against piano. What worked in
+  the next export: no caesura or fermata, the note cut short with a written rest after it in every staff, under a
+  slow metronome mark on that beat; ralls as a metronome mark on each beat, since the words alone are not played. In `chorale/fullscore.py`, a `breath` or
+  `caesura` whose AT falls inside a held note goes on that note, and one it cannot place prints a WARNING (it used
+  to be dropped in silence: Tenor 1's mark in the same bar).
+- **Pedal for a "Ped. ad lib."** (`pedal.py`, a separate step, last.) Sibelius plays the words as no pedal, and a piano
+  of broken chords sounds like a music box. `python3 pedal.py CANTAI.musicxml "TITLE (Cantai, pedal).musicxml"` chooses
+  the changes from the bass and the clashes and writes them as hidden text, `~C64,0` on the new chord and `~C64,127` a
+  32nd or so later, on both staves (Sibelius Reference, "MIDI Messages"). Then `--check IN OUT`, read the list of bars
+  against the score, and overrule with `--change`, `--no-change`, `--dry`. It knows nothing of style: look at the last
+  bar, fermatas, and runs. The print file never gets it.
 - Respelled vocables and contractions (below), in the Cantai file only.
 
 ### Divisi: one singer per part
@@ -2532,6 +2551,15 @@ singers only: the featured part stays exactly as far above the piano as before,
 so if a part is lost under the piano, the fix is the piano level or the
 featured level, not the other voices.
 
+**Check the featured part against the piano bar by bar, and ride it up where it is lost.** One integrated
+loudness per stem hides this: a tenor with a big ending is turned down for the whole song. On a ballad TTBB,
+Tenor 1 stood 9 dB under the piano in the left ear at a bar marked *p*, 14 under at its worst, and under it in half the
+song, while the other parts' medians were +6 to +7; it could hardly be heard. In the predominant-left
+tracks only, raise the part smoothly (K-weighted, about 1.7 s around each moment, only where it sings) wherever it is less
+than 6 dB over the piano; never lower it, and leave the Balanced tracks alone. Check from the finished mp3 that no bar is under
++4 dB: subtract the piano and the other voices from the left ear to get the part. Left minus right will not do, since a wide
+piano's own difference read as singing at +1 dB. `rehearsal_mix.py` does not do this yet.
+
 **Make one predominant-left track per part, never a separate predominant track and
 part-left track.** Only the featured voice is steered: it is folded to mono and goes
 to the left channel only, at twice its predominant gain (+6.02 dB, so +9.02 dB in
@@ -2879,9 +2907,12 @@ no-names rule above.
   the credit only when that library is in the audio: a publisher's recording, Pianoteq or Sibelius's own sounds don't
   get it.
 - **MP4:** a footer in small plain text, legible at phone size, clear of the music and words, on the title or end card
-  for a few seconds or throughout. `score_video.py` has no option for this yet. Look at a rendered frame to check it.
-- **MP3/M4A:** the comment tag (`-metadata comment="..."`), read back with `ffprobe`.
+  for a few seconds or throughout. `score_video.py ... --credit salamander` does it: the line from `credits.md` at the
+  foot of every frame, score and lyric videos, in a strip kept free for it. Look at a rendered frame to check it.
+- **MP3/M4A:** the comment tag: `python3 credit.py salamander --tag FILES` writes it and reads it back, `--check` only reads.
 - **Wherever it is posted:** the same line in the description.
+
+How to install that piano and set it up in Sibelius: `piano-sound.md`.
 
 ## Step 10 — Follow-along score videos
 
@@ -4706,7 +4737,7 @@ for path in sys.argv[1:]:
 
     python3 cantai_mode.py in.musicxml out.musicxml [--parts P3,P4,...] [--keep-divisi] [--drum-map MAP.json]
                            [--break-melismas [--keep-dotted-ties] [--untie-all]]
-                           [--keep-tremolo-level]
+                           [--keep-tremolo-level] [--keep-caesuras]
 
 What it changes in the vocal parts (--parts limits which):
   * Divisi first. Cantai sings ONE note per staff at a time: given a chord it sang only the top note, given a
@@ -4755,6 +4786,13 @@ What it changes in every part without words that has tremolos (a piano), unless 
     the dynamic in force is written again where the run ends; a staff with no dynamics of its own follows the part's.
     A tremolo of more than two strokes gets two: still a hammering at p as 32nds, so 16ths. Placed above staff 1, below staff 2, so
     Sibelius applies each to its own staff only.
+What it changes across the parts, unless --keep-caesuras:
+  * One caesura per gap. Sibelius plays a caesura by lengthening the whole bar: it inserts silence for every staff,
+    after the current beat or the shortest note sounding at the mark (Sibelius Reference, "Caesuras and Breath Marks"
+    and the Dictionary's Symbols page). A print gives every staff its own mark, and MusicXML hangs each on the note
+    before the gap, so a dotted half and a quarter that both end at the gap put their marks two beats apart. Of the
+    marks whose notes end at the same moment one is kept, on the note that starts last (a note without a fermata
+    first, then the highest staff); the others are removed. The print-faithful file keeps them all.
 Prints one line per change.  Standard library only.
 """
 import sys, re, copy, json
@@ -5157,6 +5195,31 @@ def soften_tremolos(part, pname, log):
         dr.attrib.pop('_note')
         m.insert(list(m).index(el), dr)
 
+def one_caesura_per_gap(root, names, log):
+    """keep one caesura for each moment a gap falls (see the docstring)"""
+    gaps = {}
+    for pi, part in enumerate(root.findall('part')):
+        div = 1; divs = {}
+        for m in part.findall('measure'):
+            if m.findtext('attributes/divisions'): div = int(m.findtext('attributes/divisions'))
+            divs[m] = div
+        onset = {}                          # a fermata may hang on another note of the same chord
+        tl = [x for x in timeline(part) if x[4].tag == 'note']
+        for m, i, t, s, e in tl: onset.setdefault((round(t, 4), s, e.findtext('voice')), []).append(e)
+        for m, i, t, s, e in tl:
+            if e.find('notations/articulations/caesura') is None: continue
+            end = round(t + int(e.findtext('duration') or 0) / divs[m], 4)
+            held = any(x.find('notations/fermata') is not None for x in onset[(round(t, 4), s, e.findtext('voice'))])
+            gaps.setdefault(end, []).append((-t, held, pi, s, i, m.get('number'), names[part.get('id')], e))
+    for end, marks in sorted(gaps.items()):
+        marks.sort(key=lambda x: x[:5])
+        for x in marks[1:]:
+            nt = x[-1].find('notations'); ar = nt.find('articulations')
+            ar.remove(ar.find('caesura'))
+            if len(ar) == 0: nt.remove(ar)
+            if len(nt) == 0: x[-1].remove(nt)
+            log.append(f'{x[6]} staff {x[3]} m{x[5]}: caesura removed (the gap is kept on {marks[0][6]})')
+
 def main():
     args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith('--') and sys.argv[i - 1] not in ('--parts', '--drum-map')]
     keep_dotted = '--keep-dotted-ties' in sys.argv
@@ -5189,6 +5252,9 @@ def main():
         for part in root.findall('part'):
             if any(True for _ in part.iter('lyric')) or part.find('.//unpitched') is not None: continue
             soften_tremolos(part, names[part.get('id')], log)
+    if '--keep-caesuras' not in sys.argv:
+        one_caesura_per_gap(root, {sp.get('id'): sp.findtext('part-name') or sp.get('id')
+                                   for sp in root.iter('score-part')}, log)
     for l in log: print(l)
     print(f'{len(log)} changes')
     tree.write(args[1], encoding='UTF-8', xml_declaration=True)
@@ -7998,7 +8064,9 @@ from lxml import etree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stem_vs_score import load_score, beats_to_sec, envelope, runs  # noqa: E402
 from verify import lyric_line_runs, sung_positions, parts_on  # noqa: E402
+import credit  # noqa: E402
 import mp4out  # noqa: E402
+CREDIT = ''                        # --credit: the line at the foot of every frame
 
 # Okabe-Ito, colour-blind safe; neighbours on a shared staff get well-separated hues
 PALETTE = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#B07A00', '#7F3C8D', '#00798C', '#8C510A']
@@ -8213,6 +8281,23 @@ def lower_dir(e):
     if d.find('voice') is not None:
         d.find('voice').text = '2'
     return d
+
+
+def slurs_above(part, merged):
+    """An upper part's slur that starts where the two parts share stems and runs into bars where they divide goes
+    above, as a print sets it: Verovio picks the side at its first note alone (a ballad TTBB's bars 11-14)."""
+    open_ = {}
+    for i, m in enumerate(part.findall('measure')):
+        for n in m.findall('note'):
+            if (n.findtext('voice') or '1') != '1':
+                continue
+            for sl in sorted(n.iter('slur'), key=lambda x: x.get('type') != 'stop'):
+                if sl.get('type') == 'start':
+                    open_[sl.get('number') or '1'] = (i, sl)
+                elif sl.get('type') == 'stop' and (sl.get('number') or '1') in open_:
+                    i0, st = open_.pop(sl.get('number') or '1')
+                    if merged[i0] and not all(merged[i0:i + 1]) and not (st.get('placement') or st.get('orientation')):
+                        st.set('placement', 'above')
 
 
 def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
@@ -8434,6 +8519,7 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
                 if not lys and c.find('rest') is None and c.find('chord') is None and line2['open']:
                     line2['last'] = c
             m.append(c)
+    slurs_above(part, merged)
     return part, sum(merged), len(merged)
 
 
@@ -8700,6 +8786,26 @@ def extender_ends(svgs, expected):
         if abs(end - target) > 0.15 * fs:
             wrong.append((ends[0][1], pi + 1, round(end - target)))
     return n, wrong, broken
+
+
+def caesuras_above(root):
+    """Every caesura above its staff, one where two parts on a staff both have it: (left, removed). With no side given
+    Verovio draws it at the top line but keeps room for it under the staff too, and each copy adds to that: a ballad
+    TTBB's screen with two on the Tenors' staff had the Basses 18.2 staff spaces away instead of 13.7."""
+    M_, seen, k, gone = '{http://www.music-encoding.org/ns/mei}', set(), 0, 0
+    for m in root.iter(M_ + 'measure'):
+        seen.clear()
+        for c in m.findall(M_ + 'caesura'):
+            at = (c.get('staff'), c.get('tstamp'), c.get('startid'))
+            if at in seen:
+                m.remove(c)
+                gone += 1
+                continue
+            seen.add(at)
+            k += 1
+            if not c.get('place'):
+                c.set('place', 'above')
+    return k, gone
 
 
 def place_breaths(svgs):
@@ -10018,6 +10124,8 @@ class Page:
             items = [(self.names[i], colours[i]) for i in sorted(colours)] if v == 'all' \
                 else [(self.names[v], colours[v])]
             self.base[v] = label_band(self.base[v], items, self.label_px)
+            if CREDIT:
+                self.base[v] = credit.stamp(self.base[v], CREDIT, THEME['bg'], (.65,) * 3 if THEME['dark'] else (.35,) * 3)
         self.lights = Lights(self)
         (kx, ky), (mx, my) = self.kxy, self.mxy
         mine = [d for d in self.dots if any(owners.get(d[0]) if v == 'all' else v in owners.get(d[0], ()) for v in views)]
@@ -11111,6 +11219,8 @@ def main():
                     'several verses): how often the D.C. is taken, which lyric line each pass sings, stretches that are '
                     'spoken (see class Passes)')
     ap.add_argument('--crf', type=int, default=20)
+    ap.add_argument('--credit', help='a sound library\'s credit by its short name in credits.md (salamander): the exact '
+                    'line at the foot of every frame, score and lyric videos (SKILL.md 9.7)')
     ap.add_argument('--swing', type=float, default=0.0,
                     help='swung eighths: where an offbeat eighth sounds, as a fraction of the beat '
                          '(0.667 = triplet swing; measure it on the recording; 0 = straight)')
@@ -11142,6 +11252,9 @@ def main():
     lyric_plan = None if (a.no_lyrics or a.stills or a.clip or not a.mp3s) else lyric_gate(a)
     if len(a.mp3s) > 1 and a.jobs != 1 and not a.stills:
         sys.exit(run_parallel(a))
+    if a.credit:
+        global CREDIT
+        CREDIT = credit.line(a.credit)
     set_theme(a.dark)
     palette = PALETTE_DARK if a.dark else PALETTE
     W, H = (int(v) for v in a.size.lower().split('x'))
@@ -11467,7 +11580,7 @@ def main():
     z = 72.0 / a.staff_px
     band = int(round(0.045 * H))
     opts = {'pageWidth': int(W * z), 'pageHeight': int(H * z), 'scale': 100,
-            'pageMarginTop': int((band + 0.01 * H) * z), 'pageMarginBottom': int(0.02 * H * z),
+            'pageMarginTop': int((band + 0.01 * H) * z), 'pageMarginBottom': int((credit.STRIP / 1080 + 0.005 if CREDIT else 0.02) * H * z),
             'pageMarginLeft': int(0.02 * W * z), 'pageMarginRight': int(0.02 * W * z),
             'breaks': 'auto', 'header': 'none', 'footer': 'none', 'adjustPageHeight': False,
             'justifyVertically': False, 'lyricSize': 5.0, 'spacingSystem': 10, 'svgViewBox': False,
@@ -11511,6 +11624,9 @@ def main():
     _rm = etree.fromstring(base_mei.encode())
     for vv in _rm.iter('{http://www.music-encoding.org/ns/mei}verse'):
         vv.set('type', 'vn' + (vv.get('n') or '1'))
+    k, twice = caesuras_above(_rm)
+    if k:
+        print(f'check, caesuras: {k} drawn, each above its staff' + (f'; {twice} second copies of a shared staff\'s left out' if twice else ''))
     k, bad_nc = no_chord_harms(disp, _rm)
     print('check, chord symbols: ' + (f'{k} "N.C." drawn as printed' if k else 'no "N.C."') +
           (f'; NOT matched to a drawn symbol: {bad_nc}' if bad_nc else ''))
@@ -11874,6 +11990,7 @@ def main():
         are, until the sound stops."""
         import lyric_sheet
         LS = lyric_sheet.Sheet(lyric_plan, colours={names[i]: c for i, c in colours.items()})
+        LS.credit = CREDIT
         if len(LS.W.numbers) != len(src_starts) or [n_ for n_ in LS.W.names if n_ not in LS.colours]:
             sys.exit(f'lyric sheet: {LS.plan["lyrics"]} does not match the score: {len(LS.W.numbers)} bars '
                      f'against {len(src_starts)}, sung parts {LS.W.names} against {names}')
@@ -12253,6 +12370,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score_video as sv  # noqa: E402
+import credit  # noqa: E402
 import mp4out  # noqa: E402
 
 try:
@@ -13184,7 +13302,8 @@ def layouts(S):
     if not hasattr(S, '_layouts'):
         S._layouts = {
             'page': fit(S, 612, 792, 34, (1, 2, 3), 30.0, 0.1, 2.75, lambda fs: 18, 30, True),
-            'screen': fit(S, 1920, 1080, 34, (1, 2, 3, 4), 90.0, 0.25, 2.75, lambda fs: fs * 1.3, 20, False,
+            'screen': fit(S, 1920, 1080, 34, (1, 2, 3, 4), 90.0, 0.25, 2.75, lambda fs: fs * 1.3,
+                          20 + (credit.STRIP if getattr(S, 'credit', '') else 0), False,
                           title_k=1.45),
         }
     return S._layouts
@@ -13248,6 +13367,9 @@ def draw_frame(S, L, st, path, featured=None, shape='screen', DS=None):
                header=f'{S.short(featured)} in colour, other parts grey' if featured is not None else '',
                header_colour=S.colours[featured] if featured is not None else '#B8540A')
     surf = D.draw(DS, v)
+    if getattr(S, 'credit', ''):
+        credit.draw(cairo.Context(surf), 1920, 1080, S.credit)
+        surf.flush()
     if path is None:
         return surf
     surf.write_to_png(path)

@@ -648,6 +648,11 @@ def build(path, out):
                         if not perc and any(q_.get('showacc') for q_ in e['pitches']):
                             acc.setdefault(id(e), set()).update((q_['step'], q_['alter'], q_['oct'])
                                                                 for q_ in e['pitches'] if q_.get('showacc'))
+                starts = set()                  # every onset on this staff, for breath marks and caesuras
+                for v in vs:
+                    t_ = F(0)
+                    for e in v:
+                        if not e.get('grace'): starts.add(t_); t_ += e['dur']
                 for vi, v in enumerate(vs):
                     if not first: s += f'<backup><duration>{int(L * DIV)}</duration></backup>'
                     first = False
@@ -674,7 +679,9 @@ def build(path, out):
                         s += emit_note(e, L, acc, voice, bm[j], si + 1 if ns > 1 else None, stem, above, perc)
                         j += 1; pos += e['dur']
                         for d in head['dirs']:
-                            if d['bar'] == m and d['kind'] in ('breath', 'caesura') and d['at'] == pos - e['dur'] and \
+                            # after the note that starts at AT; where no voice of the staff starts one, the note held there
+                            if d['bar'] == m and d['kind'] in ('breath', 'caesura') and \
+                                    (d['at'] == pos - e['dur'] or (pos - e['dur'] < d['at'] < pos and d['at'] not in starts)) and \
                                     d['target'] in (p['id'] if si == 0 else None, f"{p['id']}.{si + 1}") and \
                                     not d.get('_placed'):
                                 d['_placed'] = True     # printed once: on the first voice with a note there, not on both
@@ -706,6 +713,10 @@ def build(path, out):
             o.append(s + '</measure>')
         o.append('</part>')
     o.append('</score-partwise>')
+    for d in head['dirs']:
+        if d['kind'] in ('breath', 'caesura') and not d.get('_placed'):
+            print(f"WARNING: {d['kind']} bar {d['bar']} at {d['at']} on {d['target']} is NOT in the file: no note there",
+                  file=sys.stderr)
     open(out, 'w', encoding='utf-8').write('\n'.join(o) + '\n')
     return out
 

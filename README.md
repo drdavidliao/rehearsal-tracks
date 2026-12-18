@@ -112,6 +112,10 @@ Then send the MusicXML to [Sibelius](https://sibelius.com) to play with
 To make rehearsal tracks for each part, first **wait for Cantai to finish
 rendering**, then export one audio file per staff.
 
+Want a better piano than the one that comes with Sibelius? [piano-sound.md](piano-sound.md)
+sets up a free one. If the piano part says "Ped. ad lib.", which Sibelius ignores, write
+something like `Write the pedaling for playback into the Cantai file.`
+
 **Wait for Cantai first.** Cantai renders the singing in the background, from
 the start of the piece onward, after you open the file or clear its cache, and
 an export writes only what has been rendered so far. Everything else comes out

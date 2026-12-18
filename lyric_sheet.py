@@ -54,6 +54,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import score_video as sv  # noqa: E402
+import credit  # noqa: E402
 import mp4out  # noqa: E402
 
 try:
@@ -985,7 +986,8 @@ def layouts(S):
     if not hasattr(S, '_layouts'):
         S._layouts = {
             'page': fit(S, 612, 792, 34, (1, 2, 3), 30.0, 0.1, 2.75, lambda fs: 18, 30, True),
-            'screen': fit(S, 1920, 1080, 34, (1, 2, 3, 4), 90.0, 0.25, 2.75, lambda fs: fs * 1.3, 20, False,
+            'screen': fit(S, 1920, 1080, 34, (1, 2, 3, 4), 90.0, 0.25, 2.75, lambda fs: fs * 1.3,
+                          20 + (credit.STRIP if getattr(S, 'credit', '') else 0), False,
                           title_k=1.45),
         }
     return S._layouts
@@ -1049,6 +1051,9 @@ def draw_frame(S, L, st, path, featured=None, shape='screen', DS=None):
                header=f'{S.short(featured)} in colour, other parts grey' if featured is not None else '',
                header_colour=S.colours[featured] if featured is not None else '#B8540A')
     surf = D.draw(DS, v)
+    if getattr(S, 'credit', ''):
+        credit.draw(cairo.Context(surf), 1920, 1080, S.credit)
+        surf.flush()
     if path is None:
         return surf
     surf.write_to_png(path)

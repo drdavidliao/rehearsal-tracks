@@ -103,7 +103,9 @@ from lxml import etree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from stem_vs_score import load_score, beats_to_sec, envelope, runs  # noqa: E402
 from verify import lyric_line_runs, sung_positions, parts_on  # noqa: E402
+import credit  # noqa: E402
 import mp4out  # noqa: E402
+CREDIT = ''                        # --credit: the line at the foot of every frame
 
 # Okabe-Ito, colour-blind safe; neighbours on a shared staff get well-separated hues
 PALETTE = ['#0072B2', '#D55E00', '#009E73', '#CC79A7', '#B07A00', '#7F3C8D', '#00798C', '#8C510A']
@@ -318,6 +320,23 @@ def lower_dir(e):
     if d.find('voice') is not None:
         d.find('voice').text = '2'
     return d
+
+
+def slurs_above(part, merged):
+    """An upper part's slur that starts where the two parts share stems and runs into bars where they divide goes
+    above, as a print sets it: Verovio picks the side at its first note alone (a ballad TTBB's bars 11-14)."""
+    open_ = {}
+    for i, m in enumerate(part.findall('measure')):
+        for n in m.findall('note'):
+            if (n.findtext('voice') or '1') != '1':
+                continue
+            for sl in sorted(n.iter('slur'), key=lambda x: x.get('type') != 'stop'):
+                if sl.get('type') == 'start':
+                    open_[sl.get('number') or '1'] = (i, sl)
+                elif sl.get('type') == 'stop' and (sl.get('number') or '1') in open_:
+                    i0, st = open_.pop(sl.get('number') or '1')
+                    if merged[i0] and not all(merged[i0:i + 1]) and not (st.get('placement') or st.get('orientation')):
+                        st.set('placement', 'above')
 
 
 def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
@@ -539,6 +558,7 @@ def build_pair(up, lo, nu, nl, pid, name, abbr, owners, syl_holder):
                 if not lys and c.find('rest') is None and c.find('chord') is None and line2['open']:
                     line2['last'] = c
             m.append(c)
+    slurs_above(part, merged)
     return part, sum(merged), len(merged)
 
 
@@ -805,6 +825,26 @@ def extender_ends(svgs, expected):
         if abs(end - target) > 0.15 * fs:
             wrong.append((ends[0][1], pi + 1, round(end - target)))
     return n, wrong, broken
+
+
+def caesuras_above(root):
+    """Every caesura above its staff, one where two parts on a staff both have it: (left, removed). With no side given
+    Verovio draws it at the top line but keeps room for it under the staff too, and each copy adds to that: a ballad
+    TTBB's screen with two on the Tenors' staff had the Basses 18.2 staff spaces away instead of 13.7."""
+    M_, seen, k, gone = '{http://www.music-encoding.org/ns/mei}', set(), 0, 0
+    for m in root.iter(M_ + 'measure'):
+        seen.clear()
+        for c in m.findall(M_ + 'caesura'):
+            at = (c.get('staff'), c.get('tstamp'), c.get('startid'))
+            if at in seen:
+                m.remove(c)
+                gone += 1
+                continue
+            seen.add(at)
+            k += 1
+            if not c.get('place'):
+                c.set('place', 'above')
+    return k, gone
 
 
 def place_breaths(svgs):
@@ -2123,6 +2163,8 @@ class Page:
             items = [(self.names[i], colours[i]) for i in sorted(colours)] if v == 'all' \
                 else [(self.names[v], colours[v])]
             self.base[v] = label_band(self.base[v], items, self.label_px)
+            if CREDIT:
+                self.base[v] = credit.stamp(self.base[v], CREDIT, THEME['bg'], (.65,) * 3 if THEME['dark'] else (.35,) * 3)
         self.lights = Lights(self)
         (kx, ky), (mx, my) = self.kxy, self.mxy
         mine = [d for d in self.dots if any(owners.get(d[0]) if v == 'all' else v in owners.get(d[0], ()) for v in views)]
@@ -3216,6 +3258,8 @@ def main():
                     'several verses): how often the D.C. is taken, which lyric line each pass sings, stretches that are '
                     'spoken (see class Passes)')
     ap.add_argument('--crf', type=int, default=20)
+    ap.add_argument('--credit', help='a sound library\'s credit by its short name in credits.md (salamander): the exact '
+                    'line at the foot of every frame, score and lyric videos (SKILL.md 9.7)')
     ap.add_argument('--swing', type=float, default=0.0,
                     help='swung eighths: where an offbeat eighth sounds, as a fraction of the beat '
                          '(0.667 = triplet swing; measure it on the recording; 0 = straight)')
@@ -3247,6 +3291,9 @@ def main():
     lyric_plan = None if (a.no_lyrics or a.stills or a.clip or not a.mp3s) else lyric_gate(a)
     if len(a.mp3s) > 1 and a.jobs != 1 and not a.stills:
         sys.exit(run_parallel(a))
+    if a.credit:
+        global CREDIT
+        CREDIT = credit.line(a.credit)
     set_theme(a.dark)
     palette = PALETTE_DARK if a.dark else PALETTE
     W, H = (int(v) for v in a.size.lower().split('x'))
@@ -3572,7 +3619,7 @@ def main():
     z = 72.0 / a.staff_px
     band = int(round(0.045 * H))
     opts = {'pageWidth': int(W * z), 'pageHeight': int(H * z), 'scale': 100,
-            'pageMarginTop': int((band + 0.01 * H) * z), 'pageMarginBottom': int(0.02 * H * z),
+            'pageMarginTop': int((band + 0.01 * H) * z), 'pageMarginBottom': int((credit.STRIP / 1080 + 0.005 if CREDIT else 0.02) * H * z),
             'pageMarginLeft': int(0.02 * W * z), 'pageMarginRight': int(0.02 * W * z),
             'breaks': 'auto', 'header': 'none', 'footer': 'none', 'adjustPageHeight': False,
             'justifyVertically': False, 'lyricSize': 5.0, 'spacingSystem': 10, 'svgViewBox': False,
@@ -3616,6 +3663,9 @@ def main():
     _rm = etree.fromstring(base_mei.encode())
     for vv in _rm.iter('{http://www.music-encoding.org/ns/mei}verse'):
         vv.set('type', 'vn' + (vv.get('n') or '1'))
+    k, twice = caesuras_above(_rm)
+    if k:
+        print(f'check, caesuras: {k} drawn, each above its staff' + (f'; {twice} second copies of a shared staff\'s left out' if twice else ''))
     k, bad_nc = no_chord_harms(disp, _rm)
     print('check, chord symbols: ' + (f'{k} "N.C." drawn as printed' if k else 'no "N.C."') +
           (f'; NOT matched to a drawn symbol: {bad_nc}' if bad_nc else ''))
@@ -3979,6 +4029,7 @@ def main():
         are, until the sound stops."""
         import lyric_sheet
         LS = lyric_sheet.Sheet(lyric_plan, colours={names[i]: c for i, c in colours.items()})
+        LS.credit = CREDIT
         if len(LS.W.numbers) != len(src_starts) or [n_ for n_ in LS.W.names if n_ not in LS.colours]:
             sys.exit(f'lyric sheet: {LS.plan["lyrics"]} does not match the score: {len(LS.W.numbers)} bars '
                      f'against {len(src_starts)}, sung parts {LS.W.names} against {names}')

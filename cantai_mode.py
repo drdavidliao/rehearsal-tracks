@@ -3,7 +3,7 @@
 
     python3 cantai_mode.py in.musicxml out.musicxml [--parts P3,P4,...] [--keep-divisi] [--drum-map MAP.json]
                            [--break-melismas [--keep-dotted-ties] [--untie-all]]
-                           [--keep-tremolo-level]
+                           [--keep-tremolo-level] [--keep-caesuras]
 
 What it changes in the vocal parts (--parts limits which):
   * Divisi first. Cantai sings ONE note per staff at a time: given a chord it sang only the top note, given a
@@ -52,6 +52,13 @@ What it changes in every part without words that has tremolos (a piano), unless 
     the dynamic in force is written again where the run ends; a staff with no dynamics of its own follows the part's.
     A tremolo of more than two strokes gets two: still a hammering at p as 32nds, so 16ths. Placed above staff 1, below staff 2, so
     Sibelius applies each to its own staff only.
+What it changes across the parts, unless --keep-caesuras:
+  * One caesura per gap. Sibelius plays a caesura by lengthening the whole bar: it inserts silence for every staff,
+    after the current beat or the shortest note sounding at the mark (Sibelius Reference, "Caesuras and Breath Marks"
+    and the Dictionary's Symbols page). A print gives every staff its own mark, and MusicXML hangs each on the note
+    before the gap, so a dotted half and a quarter that both end at the gap put their marks two beats apart. Of the
+    marks whose notes end at the same moment one is kept, on the note that starts last (a note without a fermata
+    first, then the highest staff); the others are removed. The print-faithful file keeps them all.
 Prints one line per change.  Standard library only.
 """
 import sys, re, copy, json
@@ -454,6 +461,31 @@ def soften_tremolos(part, pname, log):
         dr.attrib.pop('_note')
         m.insert(list(m).index(el), dr)
 
+def one_caesura_per_gap(root, names, log):
+    """keep one caesura for each moment a gap falls (see the docstring)"""
+    gaps = {}
+    for pi, part in enumerate(root.findall('part')):
+        div = 1; divs = {}
+        for m in part.findall('measure'):
+            if m.findtext('attributes/divisions'): div = int(m.findtext('attributes/divisions'))
+            divs[m] = div
+        onset = {}                          # a fermata may hang on another note of the same chord
+        tl = [x for x in timeline(part) if x[4].tag == 'note']
+        for m, i, t, s, e in tl: onset.setdefault((round(t, 4), s, e.findtext('voice')), []).append(e)
+        for m, i, t, s, e in tl:
+            if e.find('notations/articulations/caesura') is None: continue
+            end = round(t + int(e.findtext('duration') or 0) / divs[m], 4)
+            held = any(x.find('notations/fermata') is not None for x in onset[(round(t, 4), s, e.findtext('voice'))])
+            gaps.setdefault(end, []).append((-t, held, pi, s, i, m.get('number'), names[part.get('id')], e))
+    for end, marks in sorted(gaps.items()):
+        marks.sort(key=lambda x: x[:5])
+        for x in marks[1:]:
+            nt = x[-1].find('notations'); ar = nt.find('articulations')
+            ar.remove(ar.find('caesura'))
+            if len(ar) == 0: nt.remove(ar)
+            if len(nt) == 0: x[-1].remove(nt)
+            log.append(f'{x[6]} staff {x[3]} m{x[5]}: caesura removed (the gap is kept on {marks[0][6]})')
+
 def main():
     args = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith('--') and sys.argv[i - 1] not in ('--parts', '--drum-map')]
     keep_dotted = '--keep-dotted-ties' in sys.argv
@@ -486,6 +518,9 @@ def main():
         for part in root.findall('part'):
             if any(True for _ in part.iter('lyric')) or part.find('.//unpitched') is not None: continue
             soften_tremolos(part, names[part.get('id')], log)
+    if '--keep-caesuras' not in sys.argv:
+        one_caesura_per_gap(root, {sp.get('id'): sp.findtext('part-name') or sp.get('id')
+                                   for sp in root.iter('score-part')}, log)
     for l in log: print(l)
     print(f'{len(log)} changes')
     tree.write(args[1], encoding='UTF-8', xml_declaration=True)
