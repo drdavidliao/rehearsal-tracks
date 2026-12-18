@@ -667,6 +667,11 @@ def extender_problems(notes_by_part, sung, disp, syl_holder, names):
                 if want <= n['on'] + n['dur']:
                     continue                       # a line under one note only: nothing to see
                 h = syl_holder.get((i, n['id']), n['id'])
+                # the printed syllable goes on with a hyphen ("o - pen"): the hyphen holds it, so no line is added for
+                # a hidden copy of it (one score drew both)
+                if ly is None and h in shown and any(l.findtext('syllabic') in ('begin', 'middle')
+                                                     for l in shown[h]['lyrics'].values()):
+                    continue
                 expected.append((h, src[lastk]['n']['id'], f"{names[i]} bar {n['mi'] + 1} \"{(n['lyric'] or ('', ''))[1]}\""))
                 if ly is None:
                     continue                       # drawn and checked on the engraving (fix_extenders)
@@ -799,6 +804,87 @@ def extender_ends(svgs, expected):
         if abs(end - target) > 0.15 * fs:
             wrong.append((ends[0][1], pi + 1, round(end - target)))
     return n, wrong, broken
+
+
+def place_breaths(svgs):
+    """Every breath mark (comma) into the gap before the note it comes before, so it cannot be read as a mark on that
+    note: Verovio draws a breath at the end of the note it follows (the MusicXML holds it there, rightly), which is
+    over the next note's head. Centred between the right edge of the staff's last ink
+    before (heads, accidentals, dots, rests) and the left edge of the next note (its accidental first), or the
+    barline when the next note is in the next bar. Returns (pages, [(screen, clearance each side in staff spaces)])."""
+    S_ = '{http://www.w3.org/2000/svg}'
+    XL = '{http://www.w3.org/1999/xlink}href'
+    out, rep = [], []
+    for pi, sv_ in enumerate(svgs):
+        if 'class="breath"' not in sv_:
+            out.append(sv_)
+            continue
+        root = etree.fromstring(sv_.encode())
+        gl = _glyph_right(root)
+
+        def ext(u):
+            mt = re.search(r'translate\(([-\d.]+)[ ,]+([-\d.]+)\)\s*scale\(([-\d.]+)', u.get('transform') or '')
+            w = gl.get((u.get(XL) or u.get('href') or '').lstrip('#'))
+            if not mt or w is None:
+                return None
+            x = float(mt.group(1))
+            return x, x + float(mt.group(3)) * w, float(mt.group(2))
+        for b in [g for g in root.iter(S_ + 'g') if g.get('class') == 'breath']:
+            u = b.find(S_ + 'use')
+            e = ext(u) if u is not None else None
+            meas = b.getparent()
+            while meas is not None and meas.get('class') != 'measure':
+                meas = meas.getparent()
+            if e is None or meas is None:
+                continue
+            bx, br, by = e
+            staves = []
+            for st in meas.findall(S_ + 'g'):
+                if st.get('class') != 'staff':
+                    continue
+                ys = [float(v) for p in st.findall(S_ + 'path') for v in re.findall(r'[ML]\s*[-\d.]+\s+([-\d.]+)', p.get('d') or '')]
+                if ys:
+                    staves.append((max(min(ys) - by, by - max(ys), 0), min(ys), max(ys), st))
+            if not staves:
+                continue
+            _, top, bot, st = min(staves, key=lambda s: s[0])
+            sp = (bot - top) / 4                            # one staff space
+            evs = []                                        # (head left, ink left, ink right) of each note/rest/chord
+            for g in st.iter(S_ + 'g'):
+                if g.get('class') not in ('note', 'rest', 'chord', 'mRest'):
+                    continue
+                if g.get('class') == 'note' and any(a.get('class') == 'chord' for a in g.iterancestors(S_ + 'g')):
+                    continue
+                heads, ink = [], []
+                for d in g.iter(S_ + 'g'):
+                    c = d.get('class')
+                    if c in ('notehead', 'accid', 'rest') or (d is g and c in ('rest', 'mRest')):
+                        for uu in d.findall(S_ + 'use'):
+                            x_ = ext(uu)
+                            if x_:
+                                ink.append(x_[:2])
+                                if c != 'accid':
+                                    heads.append(x_[0])
+                    if c == 'dots':
+                        for el in d.findall(S_ + 'ellipse'):
+                            cx, rx = float(el.get('cx')), float(el.get('rx') or 0)
+                            ink.append((cx - rx, cx + rx))
+                if heads and ink:
+                    evs.append((min(heads), min(i[0] for i in ink), max(i[1] for i in ink)))
+            nxt = sorted([ev for ev in evs if ev[0] >= bx - 1.5 * sp], key=lambda ev: ev[0])
+            bars = [float(v) for bl in meas.iter(S_ + 'g') if bl.get('class') == 'barLine'
+                    for p in bl.findall(S_ + 'path') for v in re.findall(r'M\s*([-\d.]+)', p.get('d') or '') if float(v) > bx - sp]
+            right = nxt[0][1] if nxt else (min(bars) if bars else None)
+            before = [ev for ev in evs if ev[0] < (nxt[0][0] if nxt else (right or bx)) - 1]
+            if right is None or not before:
+                continue
+            left = max(ev[2] for ev in before)
+            w = br - bx
+            nx = (left + right) / 2 - w / 2
+            u.set('transform', re.sub(r'translate\([-\d.]+', f'translate({nx:.0f}', u.get('transform'), count=1))
+            rep.append((pi + 1, round(((right - left) - w) / 2 / sp, 2)))
+        out.append(etree.tostring(root).decode())
+    return out, rep
 
 
 def fix_extenders(svgs, expected):
@@ -3247,7 +3333,10 @@ def main():
             'pageMarginTop': int((band + 0.01 * H) * z), 'pageMarginBottom': int(0.02 * H * z),
             'pageMarginLeft': int(0.02 * W * z), 'pageMarginRight': int(0.02 * W * z),
             'breaks': 'auto', 'header': 'none', 'footer': 'none', 'adjustPageHeight': False,
-            'justifyVertically': False, 'lyricSize': 5.0, 'spacingSystem': 10, 'svgViewBox': False}
+            'justifyVertically': False, 'lyricSize': 5.0, 'spacingSystem': 10, 'svgViewBox': False,
+            # ties need room (SKILL.md 7.2): Verovio's default drew one bar's tied seconds 0.9 and 0.4 staff
+            # spaces long, squashed arcs; 5 (MEI half-spaces) spaces the notes for 2.35 and 1.75
+            'tieMinLength': 5.0}
     k = mark_accidentals(disp)
     print('check, accidentals: ' + (f'{k} the file leaves to the reader, written out for the video' if k else
                                      'the file writes every one the page needs'))
@@ -3499,6 +3588,12 @@ def main():
                   + (f'{len(e_bad)} NOT ending at their last notehead: ' + '; '.join(
                       f'{w_} (screen {s_}, {o_})' for w_, s_, o_ in e_bad[:12]) if e_bad else
                      'each ends at its last notehead') + f'; {n_br} run over a system break')
+        svgs, br_ = place_breaths(svgs)
+        if br_:
+            tight = [f'screen {s_} ({c_:+.2f} sp)' for s_, c_ in br_ if c_ < 0.1]
+            print(f'check, breath marks ({"every part" if view == "all" else names[view]}): {len(br_)} placed in the gap '
+                  f'before the next note, clearance each side {min(c_ for _, c_ in br_):.2f}-{max(c_ for _, c_ in br_):.2f} '
+                  f'staff spaces' + (f'; under 0.1 sp: ' + ', '.join(tight) if tight else ''))
         # a screen whose systems run past its bottom edge loses its lowest staves (seven voices and a keyboard at the
         # default staff size cut the LH off, and nothing said so): ink in the bottom 1% of a screen, where the margin
         # should be, stops the run
