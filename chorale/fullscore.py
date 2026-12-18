@@ -32,6 +32,8 @@ top part). KIND:
     segno | coda | fine | tocoda        the signs and their words
     segno play | coda play | tocoda play 2nd time to Coda | dalsegno D. S. al Coda   the same with the <sound> a player
                                         follows the jump by (dalsegno: bold words + <sound dalsegno>)
+    fine play Fine | dacapo D.C. al Fine    bold words with the <sound> a player follows; `dacapo` with no words is the
+                                        <sound> alone (it belongs in the last bar, the words may stand a bar earlier)
     repeat start | repeat end           repeat barlines (AT is ignored: start at the bar's left, end at its right)
     repeat end 4                        the section played 4 times in all (<repeat direction="backward" times="4"/>)
     ending 1 start | ending 1 stop      first and second endings
@@ -52,6 +54,8 @@ Chord symbols are written as printed: root, then the rest of the symbol exactly 
 "maj9", "7sus4", "°7", "N.C."), then "/bass". The MusicXML kind is the nearest standard one; the printed text is kept.
 
 `@pickup 3/2` makes the first bar, bar 0, a pickup of that many quarters (printed bar numbers are kept).
+`@divide 16 5/2 light-light` prints bar 16 as two measures with that barline between them, 5/2 quarters in (a verse's
+pickup after the refrain's double bar): the bar is typed whole, the file gets measure 16 and measure X16, both implicit.
 `@credit-page 3 text` is text printed on page 3 (a page number, a running footer).
 `@lyrics-above T1 18-22` prints part T1's words above its staff in bars 18 to 22 (two parts on one staff singing
 different words: the higher part's above, the lower's below); `@lyrics-above T1 18@0.5-22@0` from the note at or after
@@ -85,6 +89,7 @@ where the page prints none. Also:
                         even where the key or bar does not need it (a flat reprinted after a tie, a courtesy flat)
     paren               this note's printed accidentals in parentheses (<accidental parentheses="yes">)
     wavystart, wavystop a wavy "shake" line: <ornaments><wavy-line type="start|stop"/></ornaments>
+    gru                 a grace note printed without the stroke through its stem (`gr` prints one)
     slash               a slash notehead (<notehead>slash</notehead>)
     parenhead           the notehead printed in parentheses (<notehead parentheses="yes">normal</notehead>)
 
@@ -97,6 +102,9 @@ where a file's durations need more (quintuplets: 120).
 
 A second lyric line: `=first//second` on a note gives it a syllable on each line (`=-cle//-tor`, `=//O` for line 2
 only). Hyphens and a trailing `_` (extender) work as on line 1; `=x//_` ends line 2's extender on that note.
+More lines the same way, one per verse: `=1.~Oh//2.~Now//3.~Then//4.~So`; an empty one (`=oh//-ver//`) has no syllable
+on that line. Only line 1's extenders are worked out; the others' are written (`_`). A syllable opening with `<i>` is
+printed italic (`=<i>spoken`).
 A `~` inside a syllable is a space, for a syllable printed with one: `=Oh~(or~Mm)` is the one <text>Oh (or Mm)</text>.
 `@dir 1 0 * tempo Gently (q=66)` prints the metronome mark in parentheses.
 Accidentals are printed where the key and the bar so far need one, and wherever a pitch is spelled with `n` for a
@@ -142,7 +150,7 @@ def key_alters(fifths):
 
 def parse(path):
     head = {'credits': [], 'keys': {}, 'meters': {}, 'parts': [], 'dirs': [], 'pickup': None, 'page_credits': [],
-            'lyrics_above': [], 'meter_sym': {}}
+            'lyrics_above': [], 'meter_sym': {}, 'divide': {}}
     body = []
     for line in open(path, encoding='utf-8'):
         s = line.strip()
@@ -153,6 +161,7 @@ def parse(path):
         if k in TAGS: head['credits'].append((k, rest))
         elif k == 'key': b, f = rest.split(); head['keys'][int(b)] = int(f)
         elif k == 'pickup': head['pickup'] = F(rest.strip())
+        elif k == 'divide': b, at_, sty = rest.split(); head['divide'][int(b)] = (F(at_), sty)
         elif k == 'credit-page': n, txt = rest.split(None, 1); head['page_credits'].append((int(n), txt))
         elif k == 'lyrics-above':
             m = re.fullmatch(r'(\S+)\s+(\d+)(?:@([\d./]+))?-(\d+)(?:@([\d./]+))?', rest.strip())
@@ -276,19 +285,22 @@ def emit_note(e, bar_beats, acc, voice, beam, staff, stem=None, lyr_place=None, 
         # for this staff are printed on another: Verovio runs a line on to the next syllable-less note otherwise;
         # Sibelius reads this as an empty syllable, so never in a file for Sibelius)
         first = s.index('</note>'); s = s[:first] + '<lyric number="1"><extend type="stop"/></lyric>' + s[first:]
-    if e.get('lyric2') == '_' and e['pitches']:
-        # `=x//_`: line 2's extender ends on this note
-        first = s.index('</note>'); s = s[:first] + '<lyric number="2"><extend type="stop"/></lyric>' + s[first:]
-    elif e.get('lyric2') and e['pitches']:
-        t = e['lyric2']
+    for ln, t in sorted({2: e.get('lyric2'), **e.get('verses', {})}.items()):
+        if not t or not e['pitches']: continue
+        if t == '_':
+            # `=x//_`: that line's extender ends on this note
+            first = s.index('</note>'); s = s[:first] + f'<lyric number="{ln}"><extend type="stop"/></lyric>' + s[first:]
+            continue
         ext = t.endswith('_'); t = t.rstrip('_')
         syl = ('middle' if t.startswith('-') and t.endswith('-') and len(t) > 1 else 'end' if t.startswith('-')
                else 'begin' if t.endswith('-') else 'single')
-        ly = f'<lyric number="2"><syllabic>{syl}</syllabic><text>{escape(t.strip("-").replace("~", " "))}</text>{"<extend/>" if ext else ""}</lyric>'
+        ly = f'<lyric number="{ln}"><syllabic>{syl}</syllabic><text>{escape(t.strip("-").replace("~", " "))}</text>{"<extend/>" if ext else ""}</lyric>'
         first = s.index('</note>'); s = s[:first] + ly + s[first:]
+    s = s.replace('<text>&lt;i&gt;', '<text font-style="italic">')       # `=<i>spoken`
     if 'cue' in flags: s = s.replace('<note>', '<note>', 1).replace('<type>', '<type size="cue">')
     if e.get('grace'):
         s = re.sub(r'<duration>\d+</duration>', '', s).replace('<note>', '<note><grace slash="yes"/>')
+        if 'gru' in flags: s = s.replace('<grace slash="yes"/>', '<grace slash="no"/>')
         s = re.sub(r'<note><grace slash="yes"/><chord/>', '<note><grace slash="yes"/><chord/>', s)
     return s
 
@@ -372,6 +384,11 @@ def direction(d, ticks, staff):
     if k == 'dalsegno':
         return f'<direction placement="above"><direction-type><words font-weight="bold">{escape(v or "D.S. al Coda")}</words></direction-type>{off}{st}<sound dalsegno="segno"/></direction>'
     if k in ('segno', 'coda'): return f'<direction placement="above"><direction-type><{k}/></direction-type>{off}{st}</direction>'
+    if k == 'dacapo':
+        if not v: return '<sound dacapo="yes"/>'
+        return f'<direction placement="above"><direction-type><words font-weight="bold">{escape(v)}</words></direction-type>{off}{st}</direction>'
+    if k == 'fine' and v.startswith('play'):
+        return f'<direction placement="above"><direction-type><words font-weight="bold">{escape(v[4:].strip() or "Fine")}</words></direction-type>{off}{st}<sound fine="yes"/></direction>'
     if k in ('fine', 'tocoda'):
         return f'<direction placement="above"><direction-type><words>{escape(v or ("Fine" if k == "fine" else "To Coda"))}</words></direction-type>{off}{st}</direction>'
     if k == 'pedal':
@@ -462,8 +479,12 @@ def build(path, out):
                     e = scoretext.parse_token(t2, L)
                     for p in e['pitches']:
                         if (p['step'], str(p['oct'])) in cour: p['courtesy'] = True
-                    if 'gr' in e['flags']: e['grace'] = True
-                    if l2: e['lyric2'] = l2
+                    if e['flags'] & {'gr', 'gru'}: e['grace'] = True
+                    if l2:
+                        e['lyric2'], *more = l2.split('//')
+                        e['verses'] = {n_: t_ for n_, t_ in enumerate(more, 3) if t_}
+                        # a note whose syllable is on another line only: no lost syllable (finalize() reads line 1)
+                        if not e['lyric']: e['tied_in'] = True
                     if e['lyric'] and '~' in e['lyric']['text']: e['lyric']['text'] = e['lyric']['text'].replace('~', ' ')
                     evs.append(e)
                 tot = sum(e['dur'] for e in evs if not e.get('grace'))
@@ -498,7 +519,11 @@ def build(path, out):
                         mt = re.fullmatch(r'tie(\d+)', f_)
                         if mt: next(x for x in blocks[b][int(mt.group(1)) + shift][vi] if not x.get('grace'))['tied_in'] = True
             if any(e['lyric'] for e in seq) and nv == 1:
-                finalize({m: blocks[b][m][0] for m in range(1, nbars + 1)}, b, nbars)
+                # grace notes stand outside: one before a syllable is sung on that syllable, not held from the last
+                for m in range(1, nbars + 1):
+                    for e in blocks[b][m][0]:
+                        if e.get('grace'): e['tie_stop'] = False
+                finalize({m: [e for e in blocks[b][m][0] if not e.get('grace')] for m in range(1, nbars + 1)}, b, nbars)
             # `=low!^`: a syllable whose melisma the page prints with no extender line
             for e in seq:
                 if e['lyric'] and e['lyric']['text'].endswith('^'):
@@ -593,6 +618,8 @@ def build(path, out):
                              f'<staff-lines>{n_}</staff-lines></staff-details>'
                 s += '</attributes>'
             # directions and chord symbols, each placed by its offset from the barline
+            div_at, div_sty = head['divide'].get(m - shift, (None, None))
+            s_second = ''                   # the marks of a divided bar's second half (@divide)
             for d in head['dirs']:
                 if d['bar'] != m or d['kind'] in ('repeat', 'ending', 'final', 'breath', 'caesura', 'barline', 'clef'): continue
                 tgt = d['target']
@@ -601,10 +628,11 @@ def build(path, out):
                     pid, _, sn = tgt.partition('.')
                     mine, staff = pid == p['id'], int(sn or 1)
                 if not mine: continue
-                if d['kind'] == 'chord':
-                    s += chord_xml(d['value'], int(d['at'] * DIV), staff)
-                else:
-                    s += direction(d, int(d['at'] * DIV), staff)
+                late = div_at is not None and d['at'] >= div_at
+                at_ = int((d['at'] - div_at if late else d['at']) * DIV)
+                x_ = chord_xml(d['value'], at_, staff) if d['kind'] == 'chord' else direction(d, at_, staff)
+                if late: s_second += x_
+                else: s += x_
             first = True
             for si, b in enumerate(p['blocks']):
                 vs = blocks[b][m]
@@ -632,6 +660,11 @@ def build(path, out):
                     clef_at = lambda at_: ''.join('<attributes>' + CLEFS[d['value']].replace('<clef>', f'<clef number="{si + 1}">' if ns > 1 else '<clef>')
                                                   + '</attributes>' for d in clefs_here if d['at'] == at_)
                     for e in v:
+                        if div_at is not None and pos == div_at and '<measure number="X' not in s:
+                            if len(vs) > 1 or ns > 1: raise ValueError(f'@divide bar {m - shift}: one voice on one staff only')
+                            s = s.replace(f'<measure number="{m - shift}">', f'<measure number="{m - shift}" implicit="yes">', 1)
+                            s += f'<barline location="right"><bar-style>{div_sty}</bar-style></barline></measure>\n' \
+                                 f'<measure number="X{m - shift}" implicit="yes">' + s_second
                         if not e.get('grace'): s += clef_at(pos)
                         above = 'above' if any(la_sel(la[0], p['id'], si, vi) and (la[1], la[3]) <= (m, pos) and
                                                (m < la[2] or (m == la[2] and (la[4] is None or pos <= la[4])))
@@ -668,6 +701,8 @@ def build(path, out):
                     n_ = next((d['value'].split()[1] for d in right if d['kind'] == 'repeat' and len(d['value'].split()) > 1), None)
                     s += f'<repeat direction="backward" times="{n_}"/>' if n_ else '<repeat direction="backward"/>'
                 s += '</barline>'
+            if div_at is not None and '<measure number="X' not in s:
+                raise ValueError(f'@divide bar {m - shift}: no note or rest starts {div_at} quarters in')
             o.append(s + '</measure>')
         o.append('</part>')
     o.append('</score-partwise>')
