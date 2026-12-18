@@ -24,7 +24,7 @@ The Cantai file is the print-faithful file made fit for Sibelius's Cantai singer
   "F5 circle-x": ["Crash Cymbal", 49]}`); a position with no sound stops the script, naming its bars. A part
   whose notes already name sounding instruments is left alone. Listen to the drum staff after importing.
 - **Tremolos softened.** Sibelius plays a tremolo as a stream of 32nds, each at the dynamic in force. Through a
-  whole bar at ♩=174 (The Time Warp m124, a piano chord-to-note tremolo, no dynamics in the score) it hammered far
+  whole bar at ♩=174 (a fast TTBB with piano: a piano chord-to-note tremolo, no dynamics in the score) it hammered far
   above the rest of the piano (heard 2026-12-17); a pianist plays it as a light shake. In every part without words
   and without unpitched notes, `cantai_mode.py` writes each run of tremolo notes on a staff two dynamic steps below
   the one in force (mf -> p) and the dynamic in force again where the run ends; a part that prints no dynamic gets

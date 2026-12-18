@@ -47,7 +47,7 @@ What it changes in every part with unpitched notes (a drum set, hand percussion)
     map lacks stops the script, naming it and its bars.
 What it changes in every part without words that has tremolos (a piano), unless --keep-tremolo-level:
   * Tremolos softened. Sibelius plays a tremolo as a stream of 32nds at the dynamic in force, which through a whole
-    bar hammers far above the part (The Time Warp m124). Each run of tremolo notes on a staff gets a dynamic two
+    bar hammers far above the part (heard on a fast TTBB with piano). Each run of tremolo notes on a staff gets a dynamic two
     steps below the one in force (mf -> p; a part that prints no dynamic gets mf at each staff's first note), and
     the dynamic in force is written again where the run ends; a staff with no dynamics of its own follows the part's.
     A tremolo of more than two strokes gets two: still a hammering at p as 32nds, so 16ths. Placed above staff 1, below staff 2, so
@@ -386,7 +386,7 @@ def make_dynamic(level, staff, note):
 
 def soften_tremolos(part, pname, log):
     """Sibelius plays a tremolo as a stream of 32nds, every one at the level of the dynamic in force: through a whole
-    bar at a fast tempo it hammers far above the rest of the part (The Time Warp m124, 2026-12-17). A pianist plays
+    bar at a fast tempo it hammers far above the rest of the part (a fast TTBB with piano, 2026-12-17). A pianist plays
     it as a light shake. So in a part without words, each run of tremolo notes on a staff is marked TREMOLO_DROP
     steps below the dynamic in force there, and that dynamic is written again where the run ends; and no tremolo keeps
     more than TREMOLO_STROKES strokes."""
