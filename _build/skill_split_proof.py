@@ -5,7 +5,7 @@ lines, and whatever is not an original line is printed as added. Blank lines are
 import os, subprocess, sys
 OLD = 'ec1e092'
 R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-rev = sys.argv[sys.argv.index('--rev') + 1] if '--rev' in sys.argv else None
+rev = sys.argv[sys.argv.index('--rev') + 1] if '--rev' in sys.argv else '572f7ab'      # the split as pushed
 git = lambda *a: subprocess.run(['git', '-C', R, *a], capture_output=True, text=True, check=True).stdout
 # original line: [(old words, new words)]
 EDITS = {
@@ -33,7 +33,7 @@ for n, subs in EDITS.items():
     for a, b in subs:
         assert orig[n - 1].count(a) == 1, (n, a)
         orig[n - 1] = orig[n - 1].replace(a, b)
-if rev:
+if rev != 'worktree':
     read = lambda f: git('show', f'{rev}:{f}')
     files = ['SKILL.md', 'README.md'] + [f for f in git('ls-tree', '-r', '--name-only', rev, 'steps/').split()]
 else:
