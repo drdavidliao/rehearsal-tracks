@@ -1849,6 +1849,58 @@ def nudge_syllables(syls, ns):
     return moved
 
 
+def chord_ink_to_notes(root, owners, views):
+    """Verovio draws a chord's dots and stem beside its notes, not in them; the lights are per note, so two notes of one
+    part on a stem lit without their dots and stem. Each dot moves into the
+    note it belongs to, as on a single note (so a --lane video greys the other note's dot), and the stem into the first
+    note this view's part sings (with every part shown, only a stem that is one part's own).
+    Returns [(note id, x, y)]: the centre of every dot of a sung note, single notes' too, for Page.raster's check."""
+    ns = '{http://www.w3.org/2000/svg}'
+    cls = lambda e: (e.get('class') or '').split()
+    for ch in [g for g in root.iter(ns + 'g') if 'chord' in cls(g)]:
+        at = []
+        for g in ch:
+            u = next((u for h in g if 'notehead' in cls(h) for u in h.iter(ns + 'use') if u.get('transform')), None) \
+                if 'note' in cls(g) else None
+            if u is not None:
+                at.append((float(re.findall(r'-?[\d.]+', u.get('transform'))[1]), g))
+        if not any(g.get('id') in owners for _, g in at):
+            continue                           # nobody's light: piano
+        at.sort(key=lambda v: v[0])
+        for d in [g for g in ch if 'dots' in cls(g)]:
+            dots = d.findall(ns + 'ellipse')
+            rows = sorted({float(e.get('cy')) for e in dots})
+            for e in dots:
+                y = float(e.get('cy'))
+                # one row of dots per note: in order (a line note's dot sits in the space above); else the nearest note
+                g = at[rows.index(y)][1] if len(rows) == len(at) else min(at, key=lambda v: abs(v[0] - y))[1]
+                own = next((h for h in g if 'dots' in cls(h)), None)
+                if own is None:
+                    own = etree.SubElement(g, ns + 'g', {'class': 'dots'})
+                own.append(e)
+            if not len(d):
+                ch.remove(d)
+        mine = [g for _, g in at if any(v != 'all' and v in owners.get(g.get('id'), ()) for v in views)] \
+            or [g for _, g in at if owners.get(g.get('id'))]
+        # every part shown: a stem two parts share is neither's, and stays black
+        if 'all' in views and len({frozenset(owners.get(g.get('id'), ())) for _, g in at}) > 1:
+            mine = []
+        if mine:
+            for st in [g for g in ch if 'stem' in cls(g)]:
+                mine[0].insert(0, st)
+    return [(g.get('id'), float(e.get('cx')), float(e.get('cy'))) for g in root.iter(ns + 'g')
+            if 'note' in cls(g) and g.get('id') in owners for d in g if 'dots' in cls(d) for e in d.findall(ns + 'ellipse')]
+
+
+def dots_report(pages):
+    """One line: every dot of a sung note on the screens drawn lights with its note (its centre is in the note's lit pixels)."""
+    got = [p.dots_lit for p in pages if p.ready]
+    n, bad = sum(g[0] for g in got), [b for g in got for b in g[1]]
+    if n:
+        print(f'   check, dots: {n} dot(s) of sung notes on the screens drawn, ' +
+              ('each lights with its note' if not bad else f'{len(bad)} NOT lit with their note: ' + ', '.join(bad[:12])))
+
+
 class Page:
     """One rendered page: base images per view, and every lightable element's pixels."""
 
@@ -1856,6 +1908,7 @@ class Page:
         self.W, self.H, self.names, self.label_px = W, H, names, label_px
         root = etree.fromstring(svg.encode())
         ns = '{http://www.w3.org/2000/svg}'
+        self.dots = chord_ink_to_notes(root, owners, views)
         self.root = root
         cls = lambda e: (e.get('class') or '').split()
         # SVG drawing units -> pixels, for noteheads placed straight from the SVG
@@ -2066,6 +2119,13 @@ class Page:
                 else [(self.names[v], colours[v])]
             self.base[v] = label_band(self.base[v], items, self.label_px)
         self.lights = Lights(self)
+        (kx, ky), (mx, my) = self.kxy, self.mxy
+        mine = [d for d in self.dots if any(owners.get(d[0]) if v == 'all' else v in owners.get(d[0], ()) for v in views)]
+        lit = {}
+        for i, _, _ in mine:
+            g = self.lights.geom.get(self.lights.key('note', i))
+            lit[i] = set(g[0].tolist()) if g is not None else set()
+        self.dots_lit = (len(mine), [i for i, x, y in mine if int((y + my) * ky) * W + int((x + mx) * kx) not in lit[i]])
         self.ready = True
 
     def grey_leaks(self, view, img, owners):
@@ -3203,8 +3263,11 @@ def main():
         shown_at = {}
         for i_, ns_ in enumerate(notes_by_part):
             for n in ns_:
-                if n['lyric'] and n['id'] not in hid:
-                    shown_at.setdefault((n['mi'], n['on'], re.sub(r"[^\w']", '', n['lyric'][1]).lower()), n['id'])
+                # the copy drawn, not this note's own: two parts sharing a staff and a word print one of their two
+                # copies, so a third part reading the word must be sent to that one, not to the hidden one
+                drawn = syl_holder.get((i_, n['id']), n['id'])
+                if n['lyric'] and n['id'] not in hid and drawn not in hid:
+                    shown_at.setdefault((n['mi'], n['on'], re.sub(r"[^\w']", '', n['lyric'][1]).lower()), drawn)
         by_id = {n['id']: n for ns_ in notes_by_part for n in ns_}
         reread = 0
         for (i_, nid), h in list(syl_holder.items()):
@@ -3920,6 +3983,7 @@ def main():
                     print(f'   check, grey staves: ' + ('no dark ink in a staff that is grey in this view' if not lk else
                           'dark ink in grey staves: ' + '; '.join(f'system {a_}, staff at y {b_} px: {c_} px' for a_, b_, c_ in lk)))
                 print(f'   still: {path}')
+            dots_report(pages)
             continue
 
         out = stem + ('' if not a.clip else f' clip {int(t_start)}-{int(t_start + t_len)}s') + '.mp4'
@@ -3988,6 +4052,7 @@ def main():
             lag = k / 22.05
         print(f'   wrote {os.path.basename(out)}: {len(segs)} frames, one per change of lights or page; '
               f'audio in the mp4 is {lag:+.1f} ms from the mp3')
+        dots_report(pages)
         check_frames(out, [ms for ms, _ in segs])
         if lyric_plan:
             lyric_videos(T, view, mp3, stem)
