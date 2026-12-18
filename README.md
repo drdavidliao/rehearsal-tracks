@@ -347,7 +347,7 @@ tried it on Windows yet.
 
 | File | What it does | Needs |
 |---|---|---|
-| `SKILL.md` | The whole method, start to finish. The ten scripts below are printed inside it in full, so it is self-contained. | — |
+| `SKILL.md` | The whole method, start to finish. | — |
 | `chorale/` | The piece-independent half, as an importable package: event model, score-text parser, voice collapsing, MusicXML emission, print layout, the bench builder. See `chorale/README.md`. | see below |
 | `scanproof/` | Proofreads a hand transcription (score text or MusicXML) against the scan it was typed from, every staff of every bar from the pixels: pitches, notehead kind, note values from beams and flags, accidentals, dots. Writes review sheets, labelled zooms, and question images that put the scan above the transcription's rendering. See `scanproof/README.md`. | `numpy`, `scipy`, `pillow`; `verovio`, `cairosvg` for questions |
 | `check_pdf_type.py` | Is this PDF vector (read it directly) or a scan (needs OMR)? Names each music font and where its glyphs are mapped. | `pdfplumber` |

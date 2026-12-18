@@ -17,9 +17,9 @@ its rehearsal letters, its part list.  Everything above is true of any piece.
 
 Checking a *finished* MusicXML file is a separate job with its own standalone
 scripts at the repository root — musicxml_qc.py, lyric_collisions.py,
-cantai_mode.py, check_pdf_type.py, find_performer_instructions.py.  Those are
-printed inside SKILL.md in full and deliberately import nothing, so the skill
-stays self-contained; lyriccheck here is the library form of the same
+cantai_mode.py, check_pdf_type.py, find_performer_instructions.py.  Those
+deliberately import nothing from this package, so each runs on its own;
+lyriccheck here is the library form of the same
 measurement, taking a loaded toolkit instead of a path.
 """
 __all__ = ['events', 'scoretext', 'beaming', 'collapse', 'musicxml', 'harmony',
