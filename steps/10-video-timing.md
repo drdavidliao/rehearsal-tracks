@@ -75,13 +75,13 @@ arrival less 70 ms, and an anchor on the next downbeat at its old time, to the m
 timing. An arrival detector that searches a window round the light catches the previous or a
 scooped pitch near a held note; read the contour there.
 
-**Time a word to its consonant, not to where the vowel reaches pitch (rule since 17 Dec 2026).** A singer
-places a word where its consonant starts. Where a word starts with a stop ("p", "t", "k") or follows one ("…tch
-of"), the voice cuts off for the closure 0.1-0.2 s before the vowel's pitch arrives (plus any break or glottal
-stop). Lights timed to the pitch arrival in a TTBB slowing looked late; lights 0.12-0.2 s early looked
-closer. What was right: the first 10 ms where each part's Predominant level falls 5 dB under the 50 ms before it
-(the closure), median over the parts, less 30 ms. A pitch-arrival check will then read those words 0.2-0.3 s
-EARLY; that is expected, so say so in the notes rather than move the lights.
+**Time a word to its consonant, not to where the vowel reaches pitch (rule since 17 Dec 2026).** A singer places
+a word where its consonant starts. Where a word starts with a stop ("p", "t", "k") or with a vowel right after a
+word ending in one, the voice cuts off for the closure 0.1-0.2 s before the vowel's pitch arrives (plus any
+break or glottal stop). Lights timed to the pitch arrival in a TTBB slowing looked late; lights 0.12-0.2 s early
+looked closer. What was right: the first 10 ms where each part's Predominant level falls 5 dB under the 50 ms
+before it (the closure), median over the parts, less 30 ms. A pitch-arrival check will then read those words
+0.2-0.3 s EARLY; that is expected, so say so in the notes rather than move the lights.
 
 **Every pass of a repeat is timed on its own: measure and pin each pass (rule since 17 Dec 2026).** Whatever
 repeats (repeat signs with `times`, first and second endings, D.S./D.C. returns), never assume the singers take each
