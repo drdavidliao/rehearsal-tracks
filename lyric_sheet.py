@@ -12,8 +12,9 @@ beside each score video "<mp3 name>, lyrics.mp4", timed exactly as the score vid
 
 LYRICS is a print-faithful MusicXML with one part per sung part (never the Cantai learning file: its
 split syllables would print). Syllables that parts sing together (same bar, beat and word) are one word
-on the sheet; the parts singing it are shown by coloured dots before the row, a short label under them,
-and, for words only some of the row's parts sing, italics and a small tag.
+on the sheet, printed in each row as that row's parts spell it; the parts singing it are shown by coloured
+dots before the row, a short label under them, and, for words only some of the row's parts sing, italics
+and a small tag.
 
 The plan is JSON, written as a draft and finished by hand:
 
@@ -134,9 +135,10 @@ class Words:
                 rel = n['on'] - starts[n['mi']]
                 k = (n['mi'], rel, norm(text))
                 t = tok.setdefault(k, dict(mi=n['mi'], bar=self.numbers[n['mi']], q=rel, text=text, syl=syl,
-                                           parts={}))
+                                           parts={}, spell={}))
                 if len(text) > len(t['text']):
                     t['text'] = text                    # "long" and "long," are one word
+                t['spell'][self.all_names[i]] = text    # each part's own ("hey!" and "hey"): Sheet.spell_rows
                 t['parts'][self.all_names[i]] = (q0, q1)
         self.tokens = [tok[k] for k in sorted(tok, key=lambda k: (k[0], k[1]))]
         for j, t in enumerate(self.tokens):
@@ -379,6 +381,7 @@ class Sheet:
                 self.problems.append(f'edit {e}: no such syllable')
             for t in hit[:1]:
                 t['text'] = e['show']
+                t['spell'] = {}                          # shown so in every row
         self.sections, used, covered = [], set(), {}
         for sec in self.plan['sections']:
             lines = []
@@ -426,6 +429,7 @@ class Sheet:
         for w in self.plan.get('words', []):
             self.mark(w)
         self.share_rows()
+        self.spell_rows()
         for (name, lines), sec in zip(self.sections, self.plan['sections']):
             if not name or name.endswith('?'):
                 self.problems.append(f'section {name or "(unnamed)"}: name it from the musical structure')
@@ -485,6 +489,21 @@ class Sheet:
                     ln['parts'] = set().union(*[set(t['parts']) for g in groups for t in g])
                     if ln['again']:
                         ln['parts'] &= ln['flt']
+
+    def spell_rows(self):
+        """Each row prints a syllable as its own parts spell it, not as a part of another row does ("hey" in
+        one part's row, "hey!" in another's). Where parts of one row differ, the longest of theirs."""
+        for _, lines in self.sections:
+            for ln in lines:
+                groups = []
+                for ts, f in zip([ln['tokens']] + ln['conts'], [ln['flt']] + ln['cflts']):
+                    out = []
+                    for t in ts:
+                        own = [x for p, x in t['spell'].items() if f is None or p in f]
+                        text = max(own, key=len) if own else t['text']
+                        out.append(t if text == t['text'] else dict(t, text=text))
+                    groups.append(out)
+                ln['tokens'], ln['conts'] = groups[0], groups[1:]
 
     def word_problems(self):
         """Every printed line's text, rebuilt from its tokens, is whole words: it starts and ends between words, each
