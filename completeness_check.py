@@ -513,6 +513,20 @@ def fonts_on(page):
     return {c['fontname'] for c in page.chars if (ord(c['text'][0]) if c['text'] else 0) in (0xF0AA, 0xAA)}
 
 
+def emmentaler_marks(pdf):
+    """{subset of LilyPond's Emmentaler: {code: mark kind or None}} for its script and dynamic glyphs, by the glyph names
+    in each subset's encoding; other glyphs (heads, clefs, parentheses) are not marks"""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'player'))
+    import vector_reader
+    vector_reader.EMMENTALER.clear(); vector_reader.read_emmentaler(pdf)
+    def kind(g):
+        if not g.startswith('scripts.'): return None
+        g = g[len('scripts.'):]
+        for k, v in (('fermata', 'fermata'), ('sforzato', 'accent'), ('staccato', 'staccato'), ('tenuto', 'tenuto'), ('marcato', 'marcato')):
+            if g.lstrip('ud').startswith(k): return v
+    return {f: {c: kind(g) for c, g in t.items()} for f, t in vector_reader.EMMENTALER.items()}
+
+
 def glyphs_vector(pdf, unknown=None):
     """[(page, y, kind)] for dynamics (a run of letters is one), fermatas, articulations, and hairpins, from SMuFL
     fonts and the Sibelius/Finale fonts in the tables above; None if no music font it reads is used, so nothing was
@@ -520,6 +534,7 @@ def glyphs_vector(pdf, unknown=None):
     import pdfplumber
     import music_fonts
     mf = music_fonts.Fonts(pdf)
+    emm = emmentaler_marks(pdf)
     out, known = [], False
     with pdfplumber.open(pdf) as d:
         for pi, p in enumerate(d.pages, 1):
@@ -528,6 +543,12 @@ def glyphs_vector(pdf, unknown=None):
             # a glyph struck twice at one spot (a faux bold) is one glyph
             for c in p.dedupe_chars().chars:
                 if not c['text']: continue
+                if c['fontname'] in emm:
+                    known = True
+                    cid = re.match(r'\(cid:(\d+)\)', c['text'])
+                    k = emm[c['fontname']].get(int(cid.group(1)) if cid else ord(c['text'][0]))
+                    if k: out.append((pi, c['top'], k))
+                    continue
                 if any(f in c['fontname'] for f in SMUFL_FONTS):
                     known = True
                     cp = ord(c['text'][0])

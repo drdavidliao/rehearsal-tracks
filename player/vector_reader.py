@@ -3,13 +3,15 @@
 dorico_reader.py reads a Dorico score's rhythms from the page; this only finds where things are. Staves are five long
 horizontal lines; a barline is a stroke from a staff's top line to its bottom line at the same x on every staff of the
 system; noteheads are the music font's head glyphs. Sibelius's Opus, Finale's Maestro and Helsinki (old Sonata layout:
-0xCF black, 0xFA half, 'w' whole, under any of three encodings) and SMuFL fonts (Bravura, Leland) are known, and LilyPond's Emmentaler by the glyph names in its encoding.
+0xCF black, 0xFA half, 'w' whole, under any of three encodings) and SMuFL fonts (Bravura, Leland) are known, LilyPond's Emmentaler by the glyph names in its encoding,
+Overture's AloisenNew through music_fonts.py, and the old layout again in a subset with no name of its own.
 
 Each part's notes come from the MusicXML. A part's staff is named by a label (two parts on one staff share it), and a
 system's staves are labelled by how many it has:
     staff_of = {"Tenor": "TL", "Lead": "TL", "Baritone": "BB", "Bass": "BB"}
     layouts = {2: ["TL", "BB"], 4: ["TL", "BB", "P", "P"]}
-A label no part has (a piano staff) is ignored. Where the number of staves doesn't say which they are, `names` does by
+A part that has a staff of its own in some systems and shares one in the rest takes both labels, the first that the system has:
+"D,TL" is on D where there is one. A label no part has (a piano staff) is ignored. Where the number of staves doesn't say which they are, `names` does by
 the staff names printed at their left, as (regular expression, label) pairs, first match winning:
     names = [("Solo", "S"), ("T", "TT"), ("B", "BB")]
 The heads of a staff's bar are matched to the onsets its parts sound
@@ -23,7 +25,7 @@ import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import verify
 
-SONATA = {0xCF: 'black', 0xFA: 'half', 0x77: 'whole', 0xB7: 'rest', 0xEE: 'rest', 0xCE: 'rest', 0xE4: 'rest', 0xC5: 'rest', 0xA8: 'rest'}
+SONATA = {0xCF: 'black', 0xFA: 'half', 0x77: 'whole', 0xB7: 'rest', 0xEE: 'rest', 0xCE: 'rest', 0xE4: 'rest', 0xC5: 'rest', 0xA8: 'rest', 0xC0: 'black'}      # 0xC0: an x head, spoken
 SMUFL = {0xE0A4: 'black', 0xE0A3: 'half', 0xE0A2: 'whole', 0xE0A0: 'whole', **{c: 'rest' for c in range(0xE4E3, 0xE4EA)}}
 MUSIC_FONTS = ('Opus', 'Maestro', 'Helsinki', 'Petrucci', 'Engraver', 'Jazz', 'Bravura', 'Leland', 'Petaluma', 'Finale')
 SMUFL_FONTS = ('Bravura', 'Leland', 'Petaluma', 'FinaleMaestro', 'FinaleBroadway', 'FinaleJazz')
@@ -47,6 +49,30 @@ def read_emmentaler(path):
             EMMENTALER[base] = names
 
 
+STANDARD = {}       # old-layout subsets written in Adobe's StandardEncoding: font name -> {code: Mac Roman byte}
+ALOISEN = None      # music_fonts.Fonts of the PDF, for Overture's font
+
+
+def read_other_fonts(path):
+    """what the codes of two kinds of music font need from the PDF itself. LilyPond set in Maestro writes its glyphs in
+    StandardEncoding and says so nowhere, so a black head comes out as 0xFA, a half note's byte in the fonts' own layout;
+    it shows by the subset having 0xFA and no 0xCF, as a score with half notes and no black ones would hardly be.
+    Overture's AloisenNew is read by music_fonts.py."""
+    global ALOISEN
+    from pypdf import PdfReader
+    from pdfminer.latin_enc import ENCODING
+    import music_fonts
+    ALOISEN = music_fonts.Fonts(path)
+    char = {row[1]: row[2] for row in ENCODING if row[1] and row[2]}          # StandardEncoding code -> Mac Roman byte
+    for page in PdfReader(path).pages:
+        for v in (page['/Resources'].get_object().get('/Font') or {}).values():
+            f = v.get_object(); base = str(f.get('/BaseFont', '')).lstrip('/')
+            if music_fonts.family(base) != 'sonata' or f.get('/ToUnicode') or f.get('/Encoding') or base in STANDARD: continue
+            a, w = int(f.get('/FirstChar', 0)), [float(x) for x in (f.get('/Widths') or [])]
+            at = lambda c: w[c - a] if 0 <= c - a < len(w) else 0
+            if at(0xFA) and not at(0xCF): STANDARD[base] = char
+
+
 def emmentaler_kind(ch):
     m = re.match(r'\(cid:(\d+)\)', ch['text'])
     name = EMMENTALER.get(ch['fontname'], {}).get(int(m.group(1)) if m else ord(ch['text'][0]), '')
@@ -56,7 +82,14 @@ def emmentaler_kind(ch):
 
 def head_kind(ch):
     if 'Emmentaler' in ch['fontname']: return emmentaler_kind(ch)
+    if ch['fontname'] in STANDARD: return SONATA.get(STANDARD[ch['fontname']].get(ord(ch['text'][0])))
     fn = ch['fontname'].split('+')[-1]
+    if fn.startswith('AloisenNew') and ALOISEN is not None:
+        s = ALOISEN.symbol(ch['fontname'], ch['text']) or ''
+        return {'noteheadBlack': 'black', 'noteheadHalf': 'half', 'noteheadWhole': 'whole'}.get(s, 'rest' if s.startswith('rest') else None)
+    # a subset renamed "font000000002b56e7ea": a symbol font's codes, in a font with no music font's name, are the old layout
+    if fn.startswith('font0') and 0xF000 <= ord(ch['text'][0]) < 0xF100: return SONATA.get(ord(ch['text'][0]) - 0xF000)
+    if fn.startswith('OpusSpecial') and ord(ch['text'][0]) & 0xFF in (0x58, 0x59): return 'half'      # a circled x: a spoken half or whole
     if not any(m in fn for m in MUSIC_FONTS) or 'Text' in fn or 'Chord' in fn or 'Special' in fn: return None
     c = ord(ch['text'][0])
     if any(m in fn for m in SMUFL_FONTS): return SMUFL.get(c)
@@ -151,7 +184,7 @@ class Score:
         layouts = layouts or {len(labels): labels}
         self.bars, self.systems, self.heads, self.problems = [], {}, {}, []
         self.pdf = pdfplumber.open(pdf_path)
-        read_emmentaler(pdf_path)
+        read_emmentaler(pdf_path); read_other_fonts(pdf_path)
         self.H = float(self.pdf.pages[0].height)
         for pi, page in enumerate(self.pdf.pages):
             st = verify.staves_of(page)
@@ -178,7 +211,7 @@ class Score:
             heads = []
             for ch in page.chars:
                 k = head_kind(ch)
-                if k and k != 'rest': heads.append(dict(kind=k, cx=(ch['x0'] + ch['x1']) / 2, y=float(page.height) - ch['matrix'][5]))
+                if k and k != 'rest': heads.append(dict(kind=k, x0=ch['x0'], x1=ch['x1'], cx=(ch['x0'] + ch['x1']) / 2, y=float(page.height) - ch['matrix'][5], size=ch['size']))
             if not heads:
                 # no music font: heads drawn as filled paths (Verovio through cairo), told by their size against the staff
                 for cv in page.curves:
@@ -205,6 +238,10 @@ class Score:
                 # a barline: a stroke on every staff at one x (within a point)
                 xs = cluster(sorted(set.union(*[s['bx'] for s in sy])), 1.0)
                 bls = [g for g in xs if all(any(abs(x - y) < 1.0 for y in s['bx'] for x in g) for s in sy)]
+                # stems of one onset can line up on every staff as a barline does: a stroke with a head at its side on each
+                def stem(x, s): return any('x0' in h and s['top'] - 4 * s['sp'] < h['y'] < s['bot'] + 4 * s['sp']
+                                           and min(abs(h['x0'] - x), abs(h['x1'] - x)) < 0.4 for h in heads)
+                bls = [g for g in bls if not all(stem(g[0], s) for s in sy)]
                 bls = cluster([x for g in bls for x in g], 4.5)
                 start = min(s['x0'] for s in sy)
                 bls = [g for g in bls if g[0] > start + 2]
@@ -229,7 +266,7 @@ class Score:
                     self.bars.append(bar)
                     if num >= len(lengths): continue
                     for k, s in enumerate(sy):
-                        mine = [p for p, lab in staff_of.items() if lab == lay[k] and p in parts]
+                        mine = [p for p, lab in staff_of.items() if next((v for v in lab.split(',') if v in lay), None) == lay[k] and p in parts]
                         if not mine: continue
                         hs = [h for h in heads if xa < h.get('cx') < xb and self.nearest(st, h['y']) is s]
                         onsets = sorted({q for p in mine for q, _, _ in parts[p][num]})
@@ -239,6 +276,19 @@ class Score:
                             c = cluster([h['cx'] for h in hs], tol * s['sp'])
                             if cols is None or len(c) == len(onsets): cols = c
                             if len(c) == len(onsets): break
+                        full = [h for h in hs if h.get('size', 1) > 0.8 * max([g.get('size', 1) for g in hs], default=1)]
+                        if len(cols) > len(onsets) and len(full) < len(hs):
+                            # grace notes, set small, have no onset of their own in the MusicXML's time
+                            for tol in (1.4, 1.0, 0.6, 1.8, 0.3):
+                                c = cluster([h['cx'] for h in full], tol * s['sp'])
+                                if len(c) == len(onsets): hs, cols = full, c; break
+                        if len(cols) > len(onsets):
+                            # a ledger-line head of the next staff up or down can stand nearer this one: nothing is sung there
+                            wants = [s['bot'] - (dia - bottom.get(p, 30)) * s['sp'] / 2 for p in mine for _, dia, _ in parts[p][num]]
+                            own = [h for h in hs if any(abs(h['y'] - w) < 2 * s['sp'] for w in wants)]
+                            for tol in (1.4, 1.0, 0.6, 1.8, 0.3):
+                                c = cluster([h['cx'] for h in own], tol * s['sp'])
+                                if len(c) == len(onsets): hs, cols = own, c; break
                         pairs = align([sum(c) / len(c) for c in cols], onsets, xa, xb, lengths[num])
                         if len(cols) != len(onsets):
                             self.problems.append(f'bar {num + 1} staff {lay[k]}: {len(cols)} head columns, {len(onsets)} onsets')
