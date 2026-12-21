@@ -31,6 +31,7 @@ from fractions import Fraction as F
 import numpy as np
 import pdfplumber
 from PIL import Image
+from scipy.signal import oaconvolve
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE); sys.path.insert(0, os.path.join(HERE, '..'))
 import make_map as mm
@@ -47,6 +48,58 @@ def runs(order):
     return out
 
 
+def head_shape(sp, kind):
+    """a notehead's picture (ink 1, paper 0) at this staff space: an ellipse leaning up to the right, open for half and
+    whole notes, with a margin of paper at its left and right"""
+    h, w = int(round(sp * 0.6)), int(round(sp * 1.0))
+    yy, xx = np.mgrid[-h:h + 1, -w:w + 1] / sp
+    t = np.radians(20); u = xx * np.cos(t) - yy * np.sin(t); v = xx * np.sin(t) + yy * np.cos(t)
+    e = (u / 0.66) ** 2 + (v / 0.44) ** 2 <= 1
+    if kind != 'filled': e &= (u / 0.52) ** 2 + (v / 0.2) ** 2 > 1
+    return e.astype(float)
+
+
+def seek_heads(grey, st, evs, pins, lo, hi, least=0.3):
+    """Where the heads stand that the reader passed over. evs: one staff's events in a bar, in order, each with its heads'
+    staff steps and kind; pins: {event index: [(from x, to x), ...]}: columns that count in an event's favour (the
+    place the reader gave it; close to another staff's note of the same onset) without binding it, since the reader can take
+    a time signature's digits for heads. All stand between lo and hi, in order and at least a head apart. Each event scores how well a head's picture fits the page (correlation, -1 to 1) at its own steps;
+    the places whose scores add up best win. Returns {event index: (x, fit)} for the events whose
+    fit is at least `least`; under that the page shows no such head there"""
+    sp = st['space']; lo, hi = int(lo), int(hi)
+    if hi - lo < sp or not evs: return {}
+    xs = np.arange(lo, hi); R, fits = [], {}
+    steps = [h['step'] for e in evs for h in e['heads']]
+    ys = [geom.y_of_step(st, x, k) for x in (lo, hi) for k in (min(steps), max(steps))]
+    y0 = max(0, int(min(ys) - 3 * sp)); x0 = max(0, int(lo - 2 * sp))
+    ink = (grey[y0:int(max(ys) + 3 * sp), x0:int(hi + 2 * sp)] < 140).astype(float)
+    for kind in {e['kind'] for e in evs}:
+        T = head_shape(sp, kind); one = np.ones_like(T); T0 = T - T.mean()
+        corr = lambda t: oaconvolve(ink, t[::-1, ::-1], mode='same'); box = corr(one); var = np.maximum(box - box ** 2 / T.size, 1e-9)      # ink is 0 or 1
+        fits[kind] = np.where(box > 0.5, corr(T0) / np.sqrt(var * (T0 ** 2).sum()), 0)
+    for i, e in enumerate(evs):
+        tot = np.zeros(len(xs))
+        for head in e['heads']:
+            y = np.array([geom.y_of_step(st, x, head['step']) for x in xs]) - y0
+            at_y = lambda dy: fits[e['kind']][np.clip(np.round(y + dy * sp).astype(int), 0, len(ink) - 1), xs - x0]
+            tot += np.max([at_y(dy) for dy in (-0.2, 0, 0.2)], axis=0)
+        R.append(tot / len(e['heads']))
+    gap = int(1.1 * sp); V = []; back = []
+    for i, r in enumerate(R):
+        v = r.copy()
+        for x_, y_ in pins.get(i, []): v[(xs >= x_) & (xs <= y_)] += 0.1
+        if i:
+            run = np.maximum.accumulate(V[-1]); arg = np.maximum.accumulate(np.where(V[-1] == run, np.arange(len(xs)), 0))
+            v[:gap] = -1e6; v[gap:] += run[:-gap]; back.append(np.concatenate([np.zeros(gap, int), arg[:-gap]]))
+        V.append(v)
+    k = int(np.argmax(V[-1])); out = {}
+    if V[-1][k] < -1e5: return {}
+    for i in range(len(R) - 1, -1, -1):
+        if R[i][k] >= least: out[i] = (float(xs[k]), float(R[i][k]))
+        if i: k = int(back[i - 1][k])
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('folder'); ap.add_argument('--score', required=True); ap.add_argument('--xml', required=True)
@@ -55,10 +108,12 @@ def main():
     ap.add_argument('--staff', nargs='+', required=True); ap.add_argument('--anchor', action='append', default=[])
     ap.add_argument('--swing', type=float, default=0.5, help='where an offbeat eighth falls in the beat: 0.5 straight')
     ap.add_argument('--swing-above', type=float, default=0, help='swing only bars at this tempo or faster')
-    ap.add_argument('--tempo', type=float, required=True)
+    ap.add_argument('--tempo', type=float, help='the tempo the app shows; with --times, the measured one')
     ap.add_argument('--warp', action='store_true', help="time the bars from the voices' stems, as make_map.py --warp does")
     ap.add_argument('--warp-beat', action='store_true'); ap.add_argument('--guide'); ap.add_argument('--pin', nargs='+', default=[])
     ap.add_argument('--offset', type=float, default=0.0, help='with --warp: roughly where bar 1 starts in the stems')
+    ap.add_argument('--times', help='a JSON file of measured times for every bar as sung (make_map.read_times), in place of '
+                    '--anchor, --warp and --swing; the sung order is the file\'s')
     ap.add_argument('--out', default='player map.json', help='the map to write, in the song folder')
     ap.add_argument('--incomplete-ok', metavar='USER_WROTE',
                     help="the user's own words allowing a map from a MusicXML that has not passed completeness_check.py")
@@ -82,7 +137,11 @@ def main():
         sizes = [(float(pg.width), float(pg.height)) for pg in p.pages]
 
     # the bars in the order they're sung: with repeats or a jump, the notes are read from a copy in that order
-    order = mm.play_order(at(a.xml))
+    if a.times:
+        order, sung_secs, tbars = mm.read_times(at(a.times), len(mm.xml_numbers(at(a.xml))))
+    else:
+        if a.tempo is None: sys.exit('--tempo is needed without --times')
+        order = mm.play_order(at(a.xml))
     numbers = sorted(n for k in a.proofs for n in Project(at(os.path.join(k, 'proof.json'))).bars())
     written = len(mm.xml_numbers(at(a.xml)))
     assert len(numbers) == written, f'the proofs have {len(numbers)} bars, the MusicXML {written}'
@@ -91,12 +150,14 @@ def main():
         tmp = tempfile.mkdtemp(); atexit.register(shutil.rmtree, tmp, True)
         xml = os.path.join(tmp, 'sung order.musicxml')
         mm.unroll(at(a.xml), xml, order)
+        if a.times: mm.pass_words(xml, tbars)
         print(f'sung order: {len(order)} bars,', ' '.join(f'{numbers[r[0]]}-{numbers[r[-1]]}' if len(r) > 1 else f'{numbers[r[0]]}' for r in runs(order)))
     porder = [numbers[w] for w in order]          # the printed number of each bar sung
     labels, passes = [], {}
     for n in porder:
         labels.append(f"{n}{chr(39) * passes.get(n, 0)}"); passes[n] = passes.get(n, 0) + 1
     xbars, _ = mm.read_xml(xml)
+    for b_, m_ in zip(xbars, mm.xml_meters(xml)): b_["meter"] = m_
     # score seconds from the tempo marks, each stretch starting at its anchor
     tempo = next(t for b in xbars for _, t in b['tempos'])
     starts = []
@@ -106,7 +167,7 @@ def main():
             if at_ >= q: break
             out += float(at_ - pos) * 60 / cur; pos = at_; cur = tp
         return out + float(q - pos) * 60 / cur
-    t = 0.0 if a.warp else None
+    t = 0.0 if a.warp or a.times else None
     for i, b in enumerate(xbars):
         if i in anchors: t = anchors[i]
         starts.append((t, tempo))
@@ -133,17 +194,25 @@ def main():
         def secs(i, q):
             return float(np.interp(plain(i, q), wx, wy))
         total = secs(len(xbars) - 1, xbars[-1]['quarters'])
+    if a.times:
+        bad = [b.get('num') for b, x in zip(tbars, xbars) if abs(b['q'] - float(x['quarters'])) > 1e-6]
+        assert not bad, f'--times: bars of another length than the MusicXML\'s: {bad}'
+        def secs(i, q):
+            return sung_secs(i, q)
+        total = secs(len(xbars) - 1, xbars[-1]['quarters'])
+        if a.tempo is None: a.tempo = mm.own_tempo(range(len(xbars)), sung_secs, [b['quarters'] for b in xbars])
     def swung(i, q):
         whole = q.numerator // q.denominator
         return float(whole) + a.swing if q - whole == F(1, 2) and starts[i][1] >= a.swing_above else float(q)
     def note_secs(i, q):
+        if a.times: return secs(i, q)
         # a swung offbeat, in the tempo of its bar
         f = swung(i, q)
         whole = int(f)
         return secs(i, F(whole)) + (f - whole) * 60 / starts[i][1]
 
     # what the pixels say: for each bar, onset -> x and staff/onset -> heads
-    bars, sysd, found, lay = [], {}, {}, {}
+    bars, sysd, found, lay, grey_of, sought, PAGE = [], {}, {}, {}, {}, [], {}
     for k in a.proofs:
         prj = Project(at(os.path.join(k, 'proof.json')))
         E = expected.events(prj)
@@ -157,28 +226,48 @@ def main():
             sx = pw / w
             # the page images fill the page: rows on the page image scale the same way as columns
             def P(x, y, sx=sx, y0=sy['y0']): return x * sx, (y + y0) * sx
-            known = {}
+            known, read = {}, []
             for name in prj.names:
-                evs = E.get((name, n), [])
+                evs = E.get((name, n), []); own = {}
                 st = prj.staff(b, name)
                 hh, M, st = compare.read_bar(prj, b, name, evs)
                 cols = compare.columns(hh, st['space']) if hh else []
                 for ci, ei in compare.align(cols, evs):
                     if ci is None or ei is None: continue
                     x = float(np.mean([c['x'] for c in cols[ci]]))
-                    known.setdefault(evs[ei]['onset'], []).append(x)
+                    known.setdefault(evs[ei]['onset'], []).append((x, name)); own[ei] = x
                     found[(name, n, evs[ei]['onset'])] = (cols[ci], st, prj.bottom(name), P)
+                PAGE[name, n] = P
                 for ev in evs:      # a whole note's place, when the reader passed over it
                     found.setdefault((name, n, ev['onset']), (None, st, prj.bottom(name), P))
+                read.append((name, st, evs, own))
+            # a staff is searched where a note has no head, or where one stands well off the other staves' of its onset
+            off = {who for v in known.values() if len(v) > 1 for x, who in v
+                   if min(abs(x - t) for t, w in v if w != who) > 1.8 * prj.staff(b, who)['space']}
+            for name, st, evs, own in read:
+                if len(own) == len(evs) and name not in off: continue
+                path = prj.page_paths[b['page'] - 1]      # each project numbers its pages from 1
+                if grey_of.get('path') != path: grey_of.update(path=path, im=np.asarray(Image.open(path).convert('L')))
+                sp = st['space']
+                pins = {i: [(v - 2, v + 2)] for i, v in own.items()}
+                for i, e in enumerate(evs):      # another staff's note of this onset stands within a head or so of it
+                    for v in [v for v, who in known.get(e['onset'], []) if who != name]: pins.setdefault(i, []).append((v - 1.5 * sp, v + 1.5 * sp)); break
+                lo = b['x0'] + (b['start_space'] - 4 if b['first_in_system'] else 1) * sp
+                got = seek_heads(grey_of['im'], st, evs, pins, lo, b['x1'] - sp * 0.8)
+                for i, (v, fit) in got.items():
+                    if i in own and abs(v - own[i]) < 1.3 * sp: continue
+                    e = evs[i]; known[e['onset']] = [t for t in known.get(e['onset'], []) if t[1] != name] + [(v, name)]
+                    sought.append(f"{name} {n}:{float(e['onset']) + 1:g} ({fit:.2f}{', moved' if i in own else ''})")
+                    found[(name, n, e['onset'])] = ([dict(x=v, step=h['step']) for h in e['heads']], st, prj.bottom(name), PAGE[name, n])
             x = xbars[index[n]]
-            known = {q: float(np.median(v)) for q, v in known.items() if q < x['quarters']}
+            known = {q: float(np.median([t[0] for t in v])) for q, v in known.items() if q < x['quarters']}
             xa, xb = b['x0'], b['x1']
             x0 = known.get(F(0), xa + (st['space'] * (b['start_space'] if b['first_in_system'] else 2)))
             qs = sorted(q for q in known if q > 0)
             px = [0.0] + [float(q) for q in qs] + [float(x['quarters'])]
             py = [x0] + [known[q] for q in qs] + [xb]
-            nb = int(x['quarters'])
-            beat_x = [float(np.interp(j, px, py)) for j in range(nb)]
+            bl = mm.beat_len(x['meter']); nb = max(1, int(x['quarters'] / bl))
+            beat_x = [float(np.interp(float(j * bl), px, py)) for j in range(nb)]
             i = index[n]
             first, last = prj.staff(b, prj.names[0]), prj.staff(b, prj.names[-1])
             mid = (xa + xb) / 2
@@ -188,12 +277,13 @@ def main():
             s['top'] = min(s['top'], top); s['bottom'] = max(s['bottom'], bot)
             lay[n] = dict(num=n, page=sy['page'], sys=sn, xa=round(P(xa, 0)[0], 2), xb=round(P(xb, 0)[0], 2), letter=x['letter'],
                           beat_x=[round(P(v, 0)[0], 2) for v in beat_x])
+    if sought: print(f'{len(sought)} heads the reader passed over, found by their shape (staff bar:quarter (fit)): ' + ' '.join(sought))
     # each bar every time it's sung, so the cursor follows a repeat or a jump; a letter marks only its first time
     seen = set()
     for i, n in enumerate(porder):
-        nb = int(xbars[i]['quarters'])
+        bl = mm.beat_len(xbars[i]['meter']); nb = max(1, int(xbars[i]['quarters'] / bl))
         bars.append(dict(lay[n], letter=None if n in seen else lay[n]['letter'],
-                         beat_t=[round(secs(i, F(j)), 4) for j in range(nb)], end_t=round(secs(i, xbars[i]['quarters']), 4)))
+                         beat_t=[round(secs(i, j * bl), 4) for j in range(nb)], end_t=round(secs(i, xbars[i]['quarters']), 4)))
         seen.add(n)
 
     parts = [p for p in stem_of if p in staves_of]
@@ -207,7 +297,7 @@ def main():
             n['start_t'] = note_secs(bi, q)
             n['end_t'] = note_secs(ei, qe) if qe < xbars[ei]['quarters'] else secs(ei, qe)
         moved = mm.snap_notes(vnotes[name], env)
-        lost = 0
+        lost, guessed = 0, []
         for n in vnotes[name]:
             heads = []
             for hb, hq in n['heads']:
@@ -227,8 +317,9 @@ def main():
                     x_, y_ = c['x'], geom.y_of_step(st, c['x'], s)
                 else:
                     bar = next(b for b in bars if b['num'] == num)
-                    pg_x = bar['beat_x'][min(int(hq), len(bar['beat_x']) - 1)]
+                    pg_x = bar['beat_x'][min(int(hq / mm.beat_len(xbars[hb]['meter'])), len(bar['beat_x']) - 1)]
                     x_ = pg_x / P(1, 0)[0]; y_ = geom.y_of_step(st, x_, s)
+                    guessed.append(f'{num}:{float(hq) + 1:g}')
                 X, Y = P(x_, y_)
                 pg = next(b for b in bars if b['num'] == num)['page']
                 h = dict(page=pg, x=round(X, 2), y=round(Y, 2))
@@ -240,9 +331,10 @@ def main():
             nid = f'{stem}.{porder[bi]}.{float(q):g}'
             while nid in ids: nid += "'"
             ids.add(nid)
-            notes.append(dict(id=nid, part=stem, bar=porder[bi], beat=round(float(q) + 1, 2), midi=n['midi'],
+            notes.append(dict(id=nid, part=stem, bar=porder[bi], beat=round(float(q / mm.beat_len(xbars[bi]['meter'])) + 1, 2), midi=n['midi'],
                               word=n['word'], start=round(n['start_t'], 4), end=round(n['end_t'], 4), heads=heads))
-        print(f'{name}: {len(vnotes[name])} notes, {moved} starts snapped to the stem, {lost} heads not found')
+        print(f'{name}: {len(vnotes[name])} notes, {moved} starts snapped to the stem, {lost} heads not found'
+              + (f', {len(guessed)} put at their beat, unseen on the page (bar:quarter): ' + ' '.join(guessed) if guessed else ''))
     voices = []
     for part, stem in stem_of.items():
         v = next((v for v in voices if v['key'] == stem), None)

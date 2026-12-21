@@ -5,6 +5,52 @@ Part of the method in `SKILL.md`: its rules for every job apply here too, and it
 Drawing and rendering are in `10-score-video.md`, and so are unrolling repeats and `--passes`. Timing a score to a commercial
 recording is at the end of its 10.2; a live room is in `10-rehearsal-footage.md`.
 
+### Timings are saved
+
+Each time timings are worked out, for a video or for a player map, they go into a JSON file if that audio has none yet.
+Each time a timing is corrected, the file is rewritten. It names the audio it belongs to, so an old file can't pass for
+the current one. Look for the file before fitting anything: a map of a song that already has videos takes its times
+from there (`player/make_map.py --times FILE`, `make_map_scan.py --times FILE`).
+
+- **`score_video.py` writes it on every run that has an mp3**, `--clip`, `--stills` and `--lyrics-only` included, with
+  anchors and pins applied. With no mp3 there is no measured timing and no file.
+- **Where:** `_build/times/times (<mp3 name>).json` under the output folder (`-o`, or the mp3's own folder), or
+  `times/` under it when the output folder is already inside a `_build`. It isn't put beside the videos because there
+  is one file per mp3, and in a set rendered straight into the folder the singers get that is one for every part. When
+  videos are rendered in a working folder and then copied to the delivered one, the working folder's file is the record.
+- **A trial gets an `-o` of its own.** A test with other pins in the same `-o` overwrites the file, and it then
+  no longer says what the finished video does.
+- **What is in it:** `audio` and `score` (file names) with `audio_sha256` and `score_sha256`; `timed_by` with its hash,
+  the audio that was measured (a part's mix can be timed by its Balanced track, below); `made`; `by`; and `bars`, one
+  entry per bar in the order sung, so every pass of a repeat has its own: `num` (printed number), `mi` (index in the
+  score, from 0), `q` (quarters), `t` (the audio second at every twelfth of a quarter, both ends). With `--swing F` the
+  times are the straight beat's and `swing` holds F: an offbeat eighth sounds F of the way through its quarter.
+- **Before using a file, compare its hashes** with the audio and score in hand:
+  `python3 _build/times_check.py FILE --audio MP3 --score MUSICXML`. A mismatch means the timing has to be checked
+  against the new audio or made again. `--same OTHER.json` compares two files' times.
+- **Any other tool or hand-made timing** (a fit to a recording, a map's `--warp`, taps) is saved in the same format by
+  whoever works it out; only `score_video.py` does it by itself.
+
+### Traced and through the gate before it is called finished
+
+Singers count rests from these videos, and replacing an uploaded set is hand work for someone else. So, before a set is called
+finished or anyone is asked to upload it:
+
+- **Trace it.** Work out afresh, for this piece, who will meet the video and how: a bass counting eleven bars of rest on a phone,
+  someone who starts in the middle, someone listening without looking, the accompanist. Follow each through the piece: what they
+  see, hear and do next. Bars where nothing seems to happen get the same look as busy ones. Anything waved off ("only rests",
+  "only a held note") is traced first.
+- **Run `light_gate.py`** on the saved timing, before rendering and on the timing the finished set saved:
+  `light_gate.py SCORE.musicxml "times (...).json" MIX.mp3 --acc ACCOMPANIMENT.mp3 --sung "Tenor 1,..." --self-test`.
+  It measures every bar against the accompaniment, or the mix where that is silent: lights that go back, attacks that are
+  elsewhere, whole bars that are off by more than 0.1 s. Checks on sung notes miss all of these where voices rest or hold.
+- **Every bar it names is settled:** corrected, or passed with `--ok BAR=reason`, the reason being a measurement. Bars listed as
+  unchecked are looked at by other means or said to be unchecked. Read the self-test line: it says how many planted faults it caught.
+- **What it can't judge:** speech, swells with no attack, and a figure that repeats the same pitches a beat later.
+- It covers one kind of fault. It is no substitute for the trace.
+
+### How the timing is found
+
 **Timing is anchored the way `stem_vs_score.py` does it** (its tempo map, the
 offset from where the audio first sounds against the score's first note, only
 the tempo refined on onsets) **and re-anchored after every fermata.** Sibelius

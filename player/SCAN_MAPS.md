@@ -38,7 +38,9 @@ Transcribe the voice staves only: the accompaniment track is the map's `I` stem,
    balance against all the voices in the Balanced Voices mix, as the player mixes them, and points the map at the
    `(balanced)` copy. Not the Predominant mixes: they duck the accompaniment under the featured voice, and a level taken
    from them came out 5 to 20 dB too soft. With no Balanced mix, give a ratio in dB instead (-6.6 was the median).
-6. **Map.** `python3 player/make_map_scan.py FOLDER --score SCAN.pdf --xml XML --systems _build/systems.json --proofs
+6. **Map.** If the song has follow-along videos, their timing is already in a JSON file: pass it with `--times FILE` in
+   place of `--tempo`, `--warp`, `--anchor`, `--pin` and `--swing`. If not, save the times you work out here in that format
+   (`steps/10-video-timing.md`, "Timings are saved"). Without a file: `python3 player/make_map_scan.py FOLDER --score SCAN.pdf --xml XML --systems _build/systems.json --proofs
    _build/proofA _build/proofB --stems "T1=..." ... "I=..." --part-stems "Tenor 1=T1" ... --staff "Tenor 1=T" ...
    --tempo N --warp --warp-beat`, then `pitch_guide.py ... check` (over 0.9 is right); if it fails, `pitch_guide.py ...
    guide GUIDE.txt` and rerun with `--guide`, and `--pin BAR.BEAT=SECONDS` read from the sung pitch where a guide can't

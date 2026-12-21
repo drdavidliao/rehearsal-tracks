@@ -1400,6 +1400,37 @@ class Nominal:
               f'score seconds from the first downbeat, fermatas not held; {self.dur:.1f} s in all')
 
 
+def save_times(mp3, ref, a, T, ubars, secs, blen, numbers):
+    """The timing the lights use, as JSON (steps/10-video-timing.md, "Timings are saved"): "times (<mp3 name>).json" in
+    _build/times under the output folder, or in times under it when that folder is itself inside a _build. For every bar
+    in the order played: its printed number, its index in the score, its length in quarters, and the audio second at every
+    twelfth of a quarter, both ends. With --swing the twelfths are straight and "swing" holds the fraction.
+    Rewritten by every run with an mp3, so the file says what the last run's lights did; the hashes say which mp3 and
+    score it belongs to, and "timed_by" which audio was measured (a part's mix can be timed by its Balanced track).
+    player/make_map.py --times reads it."""
+    import datetime, hashlib
+    def sha(p):
+        with open(p, 'rb') as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    out = os.path.abspath(a.out or os.path.dirname(os.path.abspath(mp3)))
+    out = os.path.join(out, 'times') if '_build' in out.split(os.sep) else os.path.join(out, '_build', 'times')
+    os.makedirs(out, exist_ok=True)
+    bars = []
+    for mi, u in ubars:
+        n = int(round(float(blen[mi]) * 12))
+        bars.append(dict(num=str(numbers[mi]), mi=mi, q=float(blen[mi]), t=[round(float(T(secs(float(u + Fr(k, 12))))), 4) for k in range(n + 1)]))
+    stem = os.path.splitext(os.path.basename(mp3))[0]
+    path = os.path.join(out, f'times ({stem}).json')
+    tmp = f'{path}.{os.getpid()}.tmp'          # the score and lyric videos of one mp3 can be made by two runs at once
+    with open(tmp, 'w') as f:
+        json.dump(dict(audio=os.path.basename(mp3), audio_sha256=sha(mp3), timed_by=os.path.basename(ref), timed_by_sha256=sha(ref),
+                       score=os.path.basename(a.score), score_sha256=sha(a.score),
+                       made=datetime.datetime.now().isoformat(timespec='seconds'), by='score_video.py',
+                       **({'swing': a.swing} if a.swing else {}), bars=bars), f)
+    os.replace(tmp, path)
+    print(f'   timing saved: {path}')
+
+
 class Timing:
     """Score seconds -> audio seconds.
 
@@ -4114,6 +4145,7 @@ def main():
                 if float(T(s0)) <= t_audio + 1e-3:
                     cur = num
             return cur
+        if mp3: save_times(mp3, ref, a, T, ubars, lambda uq: beats_to_sec(uq, utempos), blen, numbers)
         T.report(bar_at, f'{os.path.basename(mp3 or "no mp3")} -> {"every part" if view == "all" else names[view]}')
         if why:
             print(f'   {why}')

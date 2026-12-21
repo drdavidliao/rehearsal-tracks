@@ -14,7 +14,7 @@ that fit, and it reports how far the stems drift from the score bar by bar.
 A rit mark in the MusicXML (rit, riten, rall) bends the times from its bar to the end of the song, fitted to the stems.
 Writes "player map.json" in the song folder, paths relative to it.
 """
-import argparse, bisect, copy, json, os, re, subprocess, sys, xml.etree.ElementTree as ET
+import argparse, atexit, bisect, copy, json, os, re, shutil, subprocess, sys, tempfile, xml.etree.ElementTree as ET
 from fractions import Fraction as F
 import numpy as np
 
@@ -251,6 +251,71 @@ def unroll(path, out, order):
                 if s.get('tempo'): cur['tempo'] = s.get('tempo')
             part.append(m)
     tree.write(out, encoding='UTF-8', xml_declaration=True)
+
+
+def read_times(path, written):
+    """measured times for every bar in the order it's sung, from a JSON file: {"bars": [{"mi": the bar's index in the
+    score, "q": its quarters, "t": [the second at every twelfth of a quarter, both ends]}]}. A score_video.py run's own
+    timing, dumped, is one source. Returns the sung order and secs(place in that order, quarters into the bar).
+    Where a fitted stretch runs past the measured time that follows it, the times would step back; from the start of that
+    bar (or the last such step) they are drawn in, in proportion, to meet it."""
+    bars = json.load(open(path))['bars']
+    order = [b['mi'] for b in bars]
+    assert set(order) <= set(range(written)), f'{path}: bars past the score\'s {written}'
+    flat, first = [], []
+    for b in bars:
+        first.append(len(flat)); flat += b['t']
+    flat = np.array(flat, float); starts, last, drawn = sorted(first), 0, []
+    for i in range(1, len(flat)):
+        if flat[i] >= flat[i - 1] - 1e-6: continue
+        j = max(last, starts[bisect.bisect_right(starts, i - 1) - 1])      # the bar that overshoots, or its part since the last step
+        while j and flat[j] >= flat[i]: j = starts[bisect.bisect_left(starts, j) - 1]
+        drawn.append((bars[bisect.bisect_right(starts, i - 1) - 1].get('num'), round(float(flat[i - 1] - flat[i]), 2)))
+        flat[j:i] = flat[j] + (flat[j:i] - flat[j]) * (flat[i] - flat[j]) / (flat[i - 1] - flat[j])
+        last = i
+    flat = np.maximum(flat, 0)          # a downbeat fitted a few hundredths before the sound starts
+    if drawn: print('times: drawn in where they ran past the next measured one (bar, s):', drawn)
+    ts = [flat[a:a + len(b['t'])] for a, b in zip(first, bars)]
+    def secs(k, q):
+        return float(np.interp(float(q) * 12, np.arange(len(ts[k])), ts[k]))
+    for k, b in enumerate(bars):
+        assert len(b['t']) == round(b['q'] * 12) + 1, f'{path}: bar {b.get("num")} has {len(b["t"])} times for {b["q"]} quarters'
+    return order, secs, bars
+
+
+def own_tempo(order, secs, quarters):
+    """the tempo measured times run at, as quarters a minute: the median bar's"""
+    return float(round(float(np.median([60 * float(quarters[i]) / (secs(k, quarters[i]) - secs(k, 0)) for k, i in enumerate(order) if quarters[i] > 0]))))
+
+
+def pass_words(xml, bars):
+    """In a MusicXML unrolled to the sung order, what the times file says a pass does its own way, bar by bar and part by
+    part: "lines": {part: lyric number} keeps only the line that pass sings; "silent": {part: [q0, q1]} makes rests of the
+    notes that start from q0 up to q1 quarters into the bar (a part that waits for a later time round)"""
+    if not any(b.get('lines') or b.get('silent') for b in bars): return
+    tree = ET.parse(xml); root = tree.getroot()
+    names = {sp.get('id'): sp.findtext('part-name') for sp in root.iter('score-part')}
+    for part in root.findall('part'):
+        name, div = names[part.get('id')], 1
+        for m, b in zip(part.findall('measure'), bars):
+            want, gone = (b.get('lines') or {}).get(name), (b.get('silent') or {}).get(name)
+            pos = F(0)
+            for e in list(m):
+                if e.tag == 'attributes' and e.find('divisions') is not None: div = int(e.findtext('divisions'))
+                elif e.tag == 'backup': pos -= F(int(e.findtext('duration')), div)
+                elif e.tag == 'forward': pos += F(int(e.findtext('duration')), div)
+                if e.tag != 'note': continue
+                d = F(int(e.findtext('duration') or 0), div)
+                chord = e.find('chord') is not None
+                for l in e.findall('lyric'):
+                    if want is not None and (l.get('number') or '1') != str(want): e.remove(l)
+                if gone and e.find('pitch') is not None and gone[0] <= (pos - d if chord else pos) < gone[1]:
+                    if chord or e.find('grace') is not None: m.remove(e); continue
+                    e.insert(0, ET.Element('rest'))
+                    for t in ('pitch', 'tie', 'lyric', 'notations'):
+                        for x in e.findall(t): e.remove(x)
+                if not chord: pos += d
+    tree.write(xml, encoding='UTF-8', xml_declaration=True)
 
 
 def voice_stems(stems, parts):
@@ -491,6 +556,7 @@ def main():
     ap.add_argument('--guide', help='with --warp: a file of "bar.beat=seconds" lines, rough times the fit keeps within 0.35 s of')
     ap.add_argument('--pin', nargs='+', default=[], help='with --warp: "bar.beat=seconds" measured times the fit must pass through')
     ap.add_argument('--anchor', nargs='+', default=[], help='"bar.beat=seconds": measured times; from the first of them on, the times follow these')
+    ap.add_argument('--times', help='a JSON file of measured times for every bar as sung (read_times), in place of any fit; repeats and jumps follow it')
     ap.add_argument('--trim', nargs='+', default=[], help='"Part=dB": a stem louder or softer than the others were made, as the mixes trim it')
     ap.add_argument('--names', nargs='+', help='"pattern=label": a staff whose printed name matches takes the label, first match winning')
     ap.add_argument('--incomplete-ok', metavar='USER_WROTE',
@@ -554,6 +620,14 @@ def main():
                 for j in range(s0, e0 + 1):
                     played.append((j, t)); t += piece(j, xbars[j]['quarters'])
     total = t
+    sung = None
+    if a.times:
+        assert not (a.warp or a.anchor or a.pin or a.offset), '--times has the times: no --warp, --pin, --anchor or --offset with it'
+        sung, sung_secs, tbars = read_times(at(a.times), len(xbars))
+        bad = [b.get('num') for b in tbars if abs(b['q'] - float(xbars[b['mi']]['quarters'])) > 1e-6]
+        assert not bad, f'--times: bars of another length than the MusicXML\'s: {bad}'
+        a.offset = sung_secs(0, 0)
+        print(f'times from {a.times}: {len(sung)} bars sung, {a.offset:.2f}-{sung_secs(len(sung) - 1, xbars[sung[-1]]["quarters"]):.2f} s')
 
     if a.offset is None and (a.instrument_part not in attacks or 'I' not in stems):
         # unaccompanied: each voice against its own stem
@@ -587,7 +661,7 @@ def main():
     # a rit: the song's own beat from then on is measured from the stems, and score seconds are bent to fit
     plain_secs = secs
     anchors = []
-    rits = rit_bars(at(a.xml))
+    rits = [] if sung else rit_bars(at(a.xml))
     if a.warp:
         # where the stems' tempo strays from the written one: an offset for each bar, chosen together so that the voices'
         # attacks land on their stems' attacks and the offset changes little from bar to bar (a hold can jump it; a
@@ -664,14 +738,24 @@ def main():
                            beat_x=[round(v, 2) for v in beatx], bl=bl, nb=nb))
     # each bar every time it's played, so the cursor follows a repeat; a letter marks only its first time
     seen = set()
-    for bi_, p0 in played:
+    # when bar bi_ at place k of the order played, starting at score second p0, reaches q quarters
+    bar_secs = (lambda k, bi_, p0, q: sung_secs(k, q)) if sung else (lambda k, bi_, p0, q: offset + warp(p0 + piece(bi_, q)))
+    for k_, (bi_, p0) in enumerate([(i, None) for i in sung] if sung else played):
         L_ = dict(layout[bi_]); bl, nb = L_.pop('bl'), L_.pop('nb')
         if bi_ in seen: L_['letter'] = None
         seen.add(bi_)
-        bars.append(dict(L_, beat_t=[round(offset + warp(p0 + piece(bi_, k * bl)), 4) for k in range(nb)],
-                         end_t=round(offset + warp(p0 + piece(bi_, xbars[bi_]['quarters'])), 4)))
+        bars.append(dict(L_, beat_t=[round(bar_secs(k_, bi_, p0, k * bl), 4) for k in range(nb)],
+                         end_t=round(bar_secs(k_, bi_, p0, xbars[bi_]['quarters']), 4)))
     # each voice's notes, for marking one to mute or transpose: where its heads are, and when its stem sings it
-    vnotes, swing = read_voice_notes(at(a.xml), VOICES)
+    nxml, at_bar, ids = at(a.xml), (lambda i: i), set()
+    if sung:
+        # every pass of a bar is timed: the notes are read in the sung order, and found on the page at the bar they're written in
+        tmp = tempfile.mkdtemp(); atexit.register(shutil.rmtree, tmp, True)
+        nxml = os.path.join(tmp, 'sung order.musicxml')
+        unroll(at(a.xml), nxml, sung); pass_words(nxml, tbars)
+        at_bar = lambda i: sung[i]
+        offset = 0.0; secs = sung_secs
+    vnotes, swing = read_voice_notes(nxml, VOICES)
     staff_k = part_staves(at(a.xml), xml_parts)
     notes = []
     for name in VOICES:
@@ -680,18 +764,19 @@ def main():
         env = fine_envelope(at(stems[STEM_OF[name]]))
         for n in vnotes[name]:
             bi, q = n['start']; ei, qe = n['end']
-            n['start_t'] = offset + secs(bi, swung(q, swing)); n['end_t'] = offset + secs(ei, swung(qe, swing)) if qe < xbars[ei]['quarters'] else offset + secs(ei, qe)
+            n['start_t'] = offset + secs(bi, swung(q, swing)); n['end_t'] = offset + secs(ei, swung(qe, swing)) if qe < xbars[at_bar(ei)]['quarters'] else offset + secs(ei, qe)
         moved = snap_notes(vnotes[name], env)
         lost = 0
         for n in vnotes[name]:
             heads = []
             for hb, hq in n['heads']:
+                wb = at_bar(hb)
                 if a.staff:
-                    h = vs.head(name, hb, hq, n['midi'])
+                    h = vs.head(name, wb, hq, n['midi'])
                     if h is None: lost += 1; continue
                     h = dict(h)
                 else:
-                    b = r.bars[hb]
+                    b = r.bars[wb]
                     it = next((it for it in b['staves'][k]['items'] if it['kind'] == 'chord' and it.get('on') == hq), None)
                     if it is None: lost += 1; continue
                     h = it['heads'][0]
@@ -701,9 +786,11 @@ def main():
                     h['t'] = round(n['start_t'] if (hb, hq) == n['start'] else offset + secs(hb, swung(hq, swing)), 4)
                 heads.append(h)
             if not heads: continue
-            bi, q = n['start']
+            bi, q = n['start']; bi = at_bar(bi)
             key = STEM_OF[name]
             nid = f"{key}.{bi + 1}.{float(q):g}" if key == 'A2' else f"{key}{bi + 1}.{float(q):g}" if key in LETTERS else f"{key} {numbers[bi]}.{float(q):g}"
+            while sung and nid in ids: nid += "'"
+            ids.add(nid)
             notes.append(dict(id=nid, part=key, bar=numbers[bi], beat=round(float(q / beat_len((vs.bars if a.staff else r.bars)[bi]['meter'])) + 1, 2),
                               midi=n['midi'], word=n['word'], start=round(n['start_t'], 4), end=round(n['end_t'], 4), heads=heads))
         print(f"{name}: {len(vnotes[name])} notes, {moved} starts snapped to the stem, {lost} heads not found")
@@ -713,7 +800,8 @@ def main():
     counts = dark_score.make(at(a.score), at(score_dark))
     print('dark copy:', counts)
     if not counts['note glyphs']:
-        # heads drawn as paths, which it can't tell from words and dynamics: the app's page filter does Dark instead
+        # symbols it doesn't know (an unlisted music font, or outlines not Verovio's): the app's page filter does Dark instead.
+        # glyph_sheet.py shows a font's symbols, for dark_score.py's OWN_CODES
         os.remove(at(score_dark)); score_dark = None
         print('  no note glyphs found: no dark copy')
     trims = {k: float(v) for k, v in (t_.split('=', 1) for t_ in a.trim)}
@@ -721,8 +809,11 @@ def main():
     trim_of = lambda k, n: trims[n] if n in trims else kept.get(k)
     if any(n not in trims and k in kept for k, n in voices):
         print('kept trims from the map being replaced:', {n: kept[k] for k, n in voices if n not in trims and k in kept})
+    tempo0 = float(next((t_ for b in xbars for _, t_ in b['tempos']), 120.0))
+    if sung:
+        offset = bars[0]['beat_t'][0]; tempo0 = own_tempo(sung, sung_secs, [b['quarters'] for b in xbars])
     m = dict(voices=[dict(key=k, name=n, **({'trim': trim_of(k, n)} if trim_of(k, n) is not None else {})) for k, n in voices], notes=notes, score=a.score, **({'score_dark': score_dark} if score_dark else {}), stems=stems, offset=round(offset, 4), page_height=page_h, pages=npages,
-             tempo=float(next((t_ for b in xbars for _, t_ in b['tempos']), 120.0)), music_end=bars[-1]['end_t'],
+             tempo=tempo0, music_end=bars[-1]['end_t'],
              systems=list(systems.values()), bars=bars)
     with open(at('player map.json'), 'w') as f:
         json.dump(m, f, indent=0)
