@@ -93,6 +93,15 @@ user's computer into the workspace gets the same check before it is edited: a st
 copy edited and sent back overwrites the user's newer work. Say a file is delivered
 only after the checksums agree.
 
+**Replacing files already on the choir's site: delete, upload, check, one song at a
+time.** Uploading under an unchanged name puts a second file of that name beside the
+old one, which confuses singers, so the old ones go first: they are deleted by hand (I
+open each old file's menu in turn and wait for its row to go; I never click Delete).
+Remove a song's old files only when its upload is about to happen and someone can do
+it: old files taken down ahead of an upload that could not follow once left five songs
+about an hour with almost nothing visible. Then check each new file live by exact byte
+count against the local file, and its section (voice part) against the old one's.
+
 **Every claim about pitch, interval, rhythm or harmony is computed, never
 eyeballed or recalled.** This covers what you tell the user, what goes in a
 handback, a commit message or a "why" note, and what you predict a change will
