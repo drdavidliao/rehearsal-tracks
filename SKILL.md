@@ -25,7 +25,7 @@ needs both rows' files. Filenames below without a folder are in `steps/`.
 | Phone footage of a rehearsal | `10-rehearsal-footage.md`, `09-recorded-tracks.md` (9.6, the two clocks), `roomsync/README.md` |
 | Lesson plans, instructor scripts, review lists, memorization cards | `11-lessons.md` |
 | Narrated memorization lessons | `11-lessons.md` (10.5), `10-score-video.md` (10.1, the lyric sheet) |
-| The rehearsal player app | `player/README.md`; for a scanned score also `player/SCAN_MAPS.md` |
+| The rehearsal player app | `player/README.md`; for a scanned score also `player/SCAN_MAPS.md`; before timing a map, "Timings are saved" in `10-video-timing.md` |
 | Anything new that draws music, words or chords | every file in the checklist at the end of this file |
 | Anything that writes an MP4 | also the first paragraph of `10-score-video.md` (`mp4out.py`) |
 | A tool in its own folder (`scanproof/`, `carols/`, `sightplay/`, `trainer/`, `needle/`, `production/`) | that folder's `README.md`, and its `DESIGN.md` if it has one |
@@ -344,7 +344,7 @@ read the new font from there. Two traps met so far:
 | `09-stems-and-mix.md` | 9 rehearsal tracks; 9.0 separation; 9.1 export; 9.2 stem checks; 9.3 Cantai export faults; 9.3b a wrong pitch; 9.4 mix; 9.7 licence credits |
 | `09-recorded-tracks.md` | 9.5 revoicing a recording, bar grid; 9.6 a human singer's set |
 | `10-score-video.md` | 10 score videos: drawing, rendering, checks on record; 10.1 lyric sheet; 10.2 any score over audio |
-| `10-video-timing.md` | 10 (timing): anchors, pins, holds, repeats' passes, drift, lead; 10.4 old videos on new audio |
+| `10-video-timing.md` | 10 (timing): timings saved as JSON, anchors, pins, holds, repeats' passes, drift, lead; 10.4 old videos on new audio |
 | `10-dance.md` | 10.3 choreography video; 10.3d practice videos |
 | `10-rehearsal-footage.md` | 10.3b timing a live room; 10.3c picture, framing, phone clock |
 | `11-lessons.md` | 11 lesson plans; 11.1 rules; 11.2 what the plan prints; 11.2a instructor scripts; 11.2b review lists; 11.3 not done yet; 10.5 narrated lessons; 12 memorization cards |
