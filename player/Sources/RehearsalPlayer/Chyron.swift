@@ -58,6 +58,14 @@ extension Player {
         return u
     }
 
+    /// the lit score's song and pages, for the chyron page: /lit/song, and /lit/page?n=3&words=0&dark=1. Answers later, from another queue.
+    func lit(_ route: String, _ q: [String: String], _ reply: @escaping (String, Data?) -> Void) {
+        guard let song = litSong, q["id"] == nil || q["id"] == song.id else { return reply("", nil) }
+        if route == "/lit/song" { song.song { reply("application/json", $0) } }
+        else if route == "/lit/page", let n = q["n"].flatMap(Int.init), n >= 0 { song.page(n, words: q["words"] != "0", dark: q["dark"] == "1") { reply("image/png", $0) } }
+        else { reply("", nil) }
+    }
+
     func chyronState(at: Double? = nil, lead: Double = 0) -> [String: Any] {
         guard let m = map, error == nil else { return ["song": NSNull(), "started": playerStarted, "notes_card": notesCard, "announcement": announced] }
         let t = ahead(at ?? engine_position(), lead: lead, at: at != nil)
@@ -86,6 +94,8 @@ extension Player {
             "mode": modeName, "instruments": instruments, "tempo": bpm, "song_tempo": m.tempo,
             "marked": secs.map(\.name).filter { markedSections.contains($0) },
             "folder": folder?.path ?? NSNull(),
+            "speed": engine_speed(),
+            "lit": ["on": litOnAir, "id": litSong?.id ?? "", "words": litWords || pdfWordless == nil, "dark": darkScore, "heard": voices.indices.filter { heardMask & Int32(1 << $0) != 0 }] as [String: Any],
         ]
     }
 }

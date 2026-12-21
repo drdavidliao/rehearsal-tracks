@@ -17,6 +17,21 @@ final class Player: ObservableObject {
     @Published var darkScore = UserDefaults.standard.bool(forKey: "darkScore") {
         didSet { UserDefaults.standard.set(darkScore, forKey: "darkScore"); score?.applyDark() }
     }
+    /// each note of the parts heard lights on the score while it sounds
+    @Published var lightNotes = UserDefaults.standard.bool(forKey: "lightNotes") {
+        didSet { UserDefaults.standard.set(lightNotes, forKey: "lightNotes"); score?.refresh() }
+    }
+    /// the sung words printed on the score, for a song with a copy without them (no_words.py)
+    @Published var showWords = UserDefaults.standard.object(forKey: "showWords") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showWords, forKey: "showWords"); score?.applyDark(); score?.refresh() }
+    }
+    var lights: [Light] = []
+    /// the score on the chyron page: off at each start, as it covers the camera; whether its words show is remembered
+    @Published var litOnAir = false
+    @Published var litWords = UserDefaults.standard.object(forKey: "litWords") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(litWords, forKey: "litWords") }
+    }
+    var litSong: LitSong?
     /// the voice files hold one voice each, rather than a part with the others bleeding through. Belongs to the song.
     @Published var isolated = false {
         didSet {
@@ -159,6 +174,8 @@ final class Player: ObservableObject {
     let volumeRange = -40.0...6.0
     var pdf: PDFDocument?
     var pdfDark: PDFDocument?
+    @Published var pdfWordless: PDFDocument?
+    var pdfWordlessDark: PDFDocument?
     var lastStart = 0.0
     var tempoWork: DispatchWorkItem?
     var started = false
@@ -195,6 +212,10 @@ final class Player: ObservableObject {
             pdf = PDFDocument(url: folder.appendingPathComponent(m.score))
             guard pdf != nil else { error = "Couldn't open \(m.score)."; return }
             pdfDark = m.score_dark.flatMap { PDFDocument(url: folder.appendingPathComponent($0)) }
+            pdfWordless = Self.wordless(folder, m.score).flatMap { PDFDocument(url: $0) }
+            pdfWordlessDark = pdfWordless == nil ? nil : m.score_dark.flatMap { Self.wordless(folder, $0) }.flatMap { PDFDocument(url: $0) }
+            lights = Lights.make(m, voices: vs)
+            litSong = LitSong(map: m, folder: folder, voices: vs, lights: lights)
             map = m
             voices = vs
             otherVoices &= allVoices
@@ -390,6 +411,7 @@ final class Player: ObservableObject {
         if c == "c" { instruments.toggle(); return true }
         if c == "l" { if loopBars != nil { loopOn.toggle() } else { NSSound.beep() }; return true }
         if c == "d" { darkScore.toggle(); return true }
+        if c == "n" { lightNotes.toggle(); return true }
         if c == "v" { setMethods(voices: (voiceMethod + 1) % Int32(stretchNames.count)); return true }
         if c == "i" { setMethods(instruments: (instMethod + 1) % 4); return true }
         if c.first!.isUppercase, map!.bars.contains(where: { $0.letter == c }) { go(letter: c); return true }
@@ -437,7 +459,9 @@ final class ScoreCanvas: NSView {
     /// on the page's view: white goes to a soft dark grey and black to a soft white, with the hue turned back after the inversion.
     func applyDark() {
         let dark = player?.darkScore ?? false
-        let wanted = dark ? (player?.pdfDark ?? player?.pdf) : player?.pdf
+        let plain = player?.showWords == false && player?.pdfWordless != nil
+        let darkCopy = plain ? player?.pdfWordlessDark : player?.pdfDark
+        let wanted = dark && darkCopy != nil ? darkCopy : plain ? player?.pdfWordless : player?.pdf
         if pdf.document !== wanted {
             let at = pdf.currentPage.flatMap { pdf.document?.index(for: $0) } ?? 0
             pdf.document = wanted
@@ -446,7 +470,7 @@ final class ScoreCanvas: NSView {
         }
         pdf.wantsLayer = true
         pdf.layerUsesCoreImageFilters = true
-        if dark, player?.pdfDark != nil {
+        if dark, darkCopy != nil {
             pdf.contentFilters = []
             pdf.backgroundColor = NSColor(srgbRed: 0.09, green: 0.09, blue: 0.095, alpha: 1)
             return
@@ -619,6 +643,7 @@ final class Overlay: NSView {
     override func draw(_ dirty: NSRect) {
         guard let c = canvas else { return }
         drawSections(c)
+        drawLights(c)
         drawFixes(c)
         drawLoop(c)
         if let h = hover, let r = c.rect(x: h.x, bar: h.bar), c.pdf.visiblePages.contains(where: { c.pdf.document?.index(for: $0) == h.bar.page }) {
@@ -836,6 +861,12 @@ struct Controls: View {
                 }.pickerStyle(.radioGroup).labelsHidden()
                 if p.mode == .other { OtherParts(p: p).stretches() }
                 Toggle("Instruments / click", isOn: $p.instruments).toggleStyle(.checkbox).help("c")
+                rule()
+                heading("On the score")
+                Toggle("Light up notes", isOn: $p.lightNotes).toggleStyle(.checkbox).help("n: each note of the parts heard lights while it sounds")
+                Toggle("Words", isOn: Binding(get: { p.showWords || p.pdfWordless == nil }, set: { p.showWords = $0 })).toggleStyle(.checkbox)
+                    .disabled(p.pdfWordless == nil)
+                    .help(p.pdfWordless == nil ? "This score's words can't be hidden: it's a scan, or player/no_words.py hasn't been run on it" : "Uncheck to hide the sung words")
                 if !p.sections.isEmpty {
                     rule()
                     heading("Sections to rehearse")
@@ -868,6 +899,11 @@ struct Controls: View {
                 .stretches()
                 DisclosureGroup(isExpanded: $chyronOpen) {
                     VStack(alignment: .leading, spacing: 6) {
+                        Toggle("Lit score", isOn: $p.litOnAir).toggleStyle(.checkbox)
+                            .help("Shows the score on the chyron, the parts heard lighting as they sing. It covers most of the camera.")
+                        Toggle("with its words", isOn: Binding(get: { p.litWords || p.pdfWordless == nil }, set: { p.litWords = $0 })).toggleStyle(.checkbox)
+                            .disabled(p.pdfWordless == nil).padding(.leading, 18)
+                            .help(p.pdfWordless == nil ? "This score's words can't be hidden" : "The words on the chyron's score; yours are under On the score")
                         Toggle("Note names 🇬🇧 🇨🇦", isOn: $p.notesCard).toggleStyle(.checkbox)
                             .help("Shows the British and North American names for whole to 32nd notes on the chyron")
                         HStack(spacing: 4) {
@@ -1004,7 +1040,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         else { openFolder() }
         timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.player.tick() }
         RunLoop.main.add(timer!, forMode: .common)
-        chyron = ChyronServer(state: { [weak self] in self?.player.chyronState(at: $0, lead: $1) ?? [:] }, tell: { [weak self] in self?.player.say($0, for: 8) })
+        chyron = ChyronServer(state: { [weak self] in self?.player.chyronState(at: $0, lead: $1) ?? [:] }, lit: { [weak self] in self?.player.lit($0, $1, $2) }, tell: { [weak self] in self?.player.say($0, for: 8) })
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
@@ -1105,6 +1141,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         fix.submenu = xm
         NSApp.mainMenu = main
     }
+}
+
+// --lit-json FOLDER: what the chyron page would be sent for that song, printed, with no window and no sound (lit_check.py)
+if let i = CommandLine.arguments.firstIndex(of: "--lit-json"), i + 1 < CommandLine.arguments.count {
+    let folder = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+    let m = try JSONDecoder().decode(SongMap.self, from: Data(contentsOf: folder.appendingPathComponent("player map.json")))
+    let vs = Voice.from(m)
+    LitSong(map: m, folder: folder, voices: vs, lights: Lights.make(m, voices: vs)).song { FileHandle.standardOutput.write($0 ?? Data()); exit($0 == nil ? 1 : 0) }
+    dispatchMain()
 }
 
 let delegate = AppDelegate()

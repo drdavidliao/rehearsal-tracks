@@ -4,6 +4,8 @@
        plain:     corner=bl|br|tl|tr, panel=0 (no dark panel)
        broadcast: layout=split|stack (title, lower third and sections apart, or all in the lower third), accent=2a7de1
        either: breaking=0 (no breaking-news takeover when another song opens), lead=100 (ms ahead of the playhead, for OBS's delay; 0 for none), bottom=13 (how far up, in % of the height, the bottom pieces sit: 13 clears Zoom's name tag; 5 outside Zoom)
+     the lit score (the player's Chyron ▸ Lit score, see LIT_SCORES.md) fits either: staves=all keeps every sung staff on screen
+       whoever is heard, staff=44 sets how tall a staff is, in 720ths of the picture's height, when there's room, see=62 how solid the background is, in %.
      bg=556 fills the background, for looking at it outside OBS -->
 <html><head><meta charset="utf-8"><title>Rehearsal chyron</title>
 <style>
@@ -207,6 +209,33 @@
   body.broadcast #ann .ah { border-top: .2em solid var(--accent); }
   /* a blank line in the words: a gap, not a strip */
   #ann .gap { height: 1.6em; background: none; }
+  /* ---- the lit score: bars cut from the score's print and set out again for the screen, a few to a line and large enough to
+     read, whatever the print's own lines are; only the staves of the parts heard, each note lit while it sounds. One bar of
+     what comes next shows, dimmer. The background lets the camera through, and the ink has the carol slides' soft shadow to
+     hold against it. While it's on, the other pieces (title, place, sections) give way to the strip along its top. ---- */
+  #lit { position: fixed; left: 1.8rem; right: 1.8rem; top: 1.8rem; z-index: 5; display: none; overflow: hidden; opacity: 0;
+         transition: opacity .35s, height .35s; background: rgba(255,255,255,var(--see)); --see: .62; --ink: #141414; color: var(--ink); border-radius: .8rem;
+         --edge: drop-shadow(0 0 .4rem #fff) drop-shadow(.35rem .45rem 1.2rem #fff) drop-shadow(0 .6rem 3rem #fff); }
+  #lit.there { display: block; }
+  #lit.in { opacity: 1; }
+  #lit.dark { background: rgba(30,30,32,var(--see)); --ink: #f6efd9; --edge: drop-shadow(0 0 .4rem #000) drop-shadow(.35rem .45rem 1.2rem #000) drop-shadow(0 .6rem 3rem #000); }
+  #lit-head { height: 5.4rem; box-sizing: border-box; display: flex; align-items: center; gap: 1.8rem; padding: .3rem 2rem 0; white-space: nowrap;
+              font: 700 3.1rem/1 "Avenir Next Condensed", "Arial Narrow", sans-serif; background: rgba(12,26,46,.88); color: #fff; }
+  #lit-head .who { background: var(--accent); color: #111; padding: .5rem 1.1rem .3rem; overflow: hidden; text-overflow: ellipsis; }
+  #lit-head .song { overflow: hidden; text-overflow: ellipsis; min-width: 8rem; }
+  #lit-head .at { margin-left: auto; font-variant-numeric: tabular-nums; }
+  #lit-rows { position: relative; overflow: hidden; }
+  .lrow { position: absolute; left: 0; transition: top .3s cubic-bezier(.3, 0, .2, 1), left .3s cubic-bezier(.3, 0, .2, 1), transform .3s cubic-bezier(.3, 0, .2, 1), opacity .15s; transform-origin: 0 0; }
+  .lrow.next { opacity: .5; }
+  .lrow.next.cut { -webkit-mask-image: linear-gradient(90deg, #000 70%, transparent); mask-image: linear-gradient(90deg, #000 70%, transparent); }
+  .lrow.coming { opacity: 0; }
+  .lrow.gone { opacity: 0; }
+  .lrow.late { transition-delay: .25s; }
+  .lrow canvas { position: absolute; left: 0; top: 0; }
+  .lrow .print { filter: var(--edge); }
+  .lrow .head { position: absolute; top: 0; width: 2px; left: 0; background: #d22; opacity: .65; }
+  #lit.dark .lrow .head { background: #ff6a5a; }
+  body.lit #tv #bug, body.lit #tv #third, body.lit #tv #track, body.lit #c { visibility: hidden; }
 </style></head>
 <body>
 <div id="c" class="hidden">
@@ -235,6 +264,8 @@
     <div id="track" class="wipe late none"><div class="fade"><div class="label">Sections</div><div id="secs"><div id="hl"></div></div></div></div>
   </div>
 </div>
+
+<div id="lit" aria-hidden="true"><div id="lit-head"><span class="song"></span><span class="who"></span><span class="at"></span></div><div id="lit-rows"></div></div>
 
 <div id="card"><table>
   <thead><tr style="--i: 0"><th class="br">British English <span class="flag">🇬🇧</span></th><th class="n">Note</th><th class="na">North American English <span class="flag">🇨🇦</span></th></tr></thead>
@@ -557,6 +588,460 @@ function fitAnn() {
 addEventListener('resize', () => { if (annText) fitAnn(); });
 document.fonts && document.fonts.ready.then(() => { if (annText) fitAnn(); });
 
+// ---- the lit score ----
+/** What the player said last, and when, so the lights move between its answers. The page draws at the picture's own rate. */
+const Lit = { on: false, id: '', song: null, want: null, at: 0, t: 0, playing: false, speed: 1, heard: [], words: true, dark: false, pages: new Map(), rows: new Map(), key: '', round: 0 };
+function lit(s) {
+  const l = s && s.song && s.lit;
+  if (!l) { Lit.on = false; show(); return; }
+  Object.assign(Lit, { on: l.on, t: s.time, at: performance.now(), playing: s.playing, speed: s.speed, words: l.words, dark: l.dark, heard: l.heard });
+  if (l.id !== Lit.id) { Lit.early = performance.now() + 6000; setTimeout(() => { last = ''; }, 6100); Lit.id = l.id; Lit.song = null; Lit.pages.clear(); clearRows(); show(); }
+  // got ready before it's asked for, once the song's own announcement has flown: from a cold start it takes some seconds
+  if ((Lit.on || performance.now() > Lit.early) && !Lit.song && Lit.want !== l.id) {
+    const id = Lit.want = l.id;
+    fetch('/lit/song?id=' + id, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+      if (j && Lit.id === id) return prepare(j, id);
+    }).catch(e => console.error(e)).finally(() => { Lit.want = null; if (!Lit.song) last = ''; });
+  }
+  const h = $('lit-head');
+  h.querySelector('.song').textContent = s.song; h.querySelector('.who').textContent = s.part;
+  h.querySelector('.at').textContent = s.location + (s.loop_bars ? '  ↻ ' + s.loop_bars.join('–') : '');
+  show();
+}
+function show() {
+  const on = !!(Lit.on && Lit.song), box = $('lit');
+  if (on === Lit.shown) return;
+  Lit.shown = on;
+  document.body.classList.toggle('lit', on);
+  if (on) { box.classList.add('there'); box.offsetWidth; box.classList.add('in'); requestAnimationFrame(frame); }
+  else { box.classList.remove('in'); setTimeout(() => { if (!Lit.shown) { box.classList.remove('there'); clearRows(); } }, 400); }
+}
+function clearRows() { Lit.rows.forEach(r => r.el.remove()); Lit.rows.clear(); Lit.key = ''; }
+const PX = 3;            // the player's pictures of the pages: pixels to a point
+/** a page as ink alone, in one colour and see-through where the paper was; `a` is how much ink each pixel has */
+async function page(n, words = Lit.words) {
+  const id = Lit.id, k = [id, n, words ? 1 : 0, Lit.dark ? 1 : 0].join('/');
+  if (Lit.pages.has(k)) { const v = Lit.pages.get(k); Lit.pages.delete(k); Lit.pages.set(k, v); return v; }
+  const made = (async () => {
+    const im = new Image(); im.src = `/lit/page?id=${id}&n=${n}&words=${words ? 1 : 0}&dark=${Lit.dark ? 1 : 0}`;
+    await im.decode();
+    const w = im.naturalWidth, h = im.naturalHeight, c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0);
+    const d = g.getImageData(0, 0, w, h), p = d.data, a = new Uint8Array(w * h), dark = Lit.dark && Lit.song_dark;
+    // the paper's own shade: the commonest one
+    const seen = new Uint32Array(256); for (let i = 0; i < p.length; i += 404) seen[Math.max(p[i], p[i + 1], p[i + 2])]++;
+    const paper = seen.indexOf(Math.max(...seen)), ink = Lit.dark ? [246, 239, 217] : [20, 20, 20];
+    for (let i = 0, j = 0; j < a.length; i += 4, j++) {
+      const v = dark ? (Math.max(p[i], p[i + 1], p[i + 2]) - paper) / Math.max(60, 215 - paper) : (paper - (p[i] * 3 + p[i + 1] * 6 + p[i + 2]) / 10) / paper;
+      const q = v <= .1 ? 0 : v >= .8 ? 255 : (v - .1) / .7 * 255;      // a scan's specks and grey paper: nothing
+      a[j] = q; p[i + 3] = q;
+      if (!(dark && q)) { p[i] = ink[0]; p[i + 1] = ink[1]; p[i + 2] = ink[2]; }
+      else { const m = Math.max(p[i], p[i + 1], p[i + 2]), f = 246 / m; p[i] = p[i] * f; p[i + 1] = p[i + 1] * f; p[i + 2] = p[i + 2] * f; }
+    }
+    g.putImageData(d, 0, 0);
+    return { c, a, w, h };
+  })();
+  Lit.pages.set(k, made); made.catch(() => Lit.pages.delete(k));
+  while (Lit.pages.size > 5) Lit.pages.delete(Lit.pages.keys().next().value);
+  return made;
+}
+/** the ink inside a box taken off a page: the map's `hide`, a title page's credits standing level with a tempo mark. A mark reaching
+    out of the box keeps the columns it crosses the box's edge in (the tempo mark's stem through a line of credits, but not a letter
+    touching it). */
+function hide(im, xa, ya, xb, yb) {
+  const x0 = Math.max(0, Math.round(xa * PX)), x1 = Math.min(im.w, Math.round(xb * PX)), y0 = Math.max(0, Math.round(ya * PX)), y1 = Math.min(im.h, Math.round(yb * PX));
+  if (x1 <= x0 || y1 <= y0) return;
+  const W = x1 - x0, seen = new Uint8Array(W * (y1 - y0)), g = im.c.getContext('2d'), d = g.getImageData(x0, y0, W, y1 - y0);
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    if (!im.a[y * im.w + x] || seen[(y - y0) * W + x - x0]) continue;
+    const walk = [[x, y]], all = []; let out = false; seen[(y - y0) * W + x - x0] = 1;
+    while (walk.length) { const [u, v] = walk.pop(); all.push(u, v);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const p = u + dx, q = v + dy;
+        if (p < 0 || q < 0 || p >= im.w || q >= im.h || !im.a[q * im.w + p]) continue;
+        if (p < x0 || p >= x1 || q < y0 || q >= y1) { out = true; continue; }
+        const i = (q - y0) * W + p - x0; if (!seen[i]) { seen[i] = 1; walk.push([p, q]); } } }
+    // reaching out: what's inside goes but the columns it reaches out from (the stem, not a letter touching it)
+    const keep = new Set(); if (out) for (let i = 0; i < all.length; i += 2) { const p = all[i]; for (const q of [y0 - 1, y1]) if (q >= 0 && q < im.h && im.a[q * im.w + p]) { keep.add(p - 1); keep.add(p); keep.add(p + 1); } }
+    for (let i = 0; i < all.length; i += 2) { const p = all[i], q = all[i + 1]; if (keep.has(p)) continue; im.a[q * im.w + p] = 0; d.data[((q - y0) * W + p - x0) * 4 + 3] = 0; }
+  }
+  g.putImageData(d, x0, y0);
+}
+/** a page without what belongs to the paper and not the music: its number over the clef, the running title */
+async function ink(n, words) {
+  const im = await page(n, words), j = Lit.song_next || Lit.song, ox = j.pages[n][2], all = j.systems.filter(s => s.p === n).flatMap(s => s.blank || []);
+  if (!im.hidden) { im.hidden = true; for (const h of (j.hide || []).filter(h => h[0] === n)) hide(im, h[1] - ox, h[2], h[3] - ox, h[4]); }
+  if (im.struck !== all.length) { im.struck = all.length; for (const b of all) {
+    const x0 = Math.max(0, Math.round((b[0] - ox) * PX)), x1 = Math.min(im.w, Math.round((b[2] - ox) * PX)), y0 = Math.max(0, Math.round(b[1] * PX)), y1 = Math.min(im.h, Math.round(b[3] * PX));
+    if (x1 > x0) { im.c.getContext('2d').clearRect(x0, y0, x1 - x0, y1 - y0); for (let y = y0; y < y1; y++) im.a.fill(0, y * im.w + x0, y * im.w + x1); }
+  } }
+  return im;
+}
+/** the page number, where it's printed over the end of the page's top line: small, and alone in its corner */
+function pageNumber(im, s, ox) {
+  const x0 = Math.round((s.x1 - 26 - ox) * PX), x1 = Math.min(im.w, Math.round((s.x1 + 12 - ox) * PX)), y1 = Math.round((s.staves[0][0] - 6) * PX); let box = null;
+  for (let y = 0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) if (im.a[y * im.w + x] > 110) box = box ? [Math.min(box[0], x), box[1], Math.max(box[2], x), y] : [x, y, x, y];
+    if (box && y - box[3] > 1.5 * PX) break;
+  }
+  if (!box || box[0] - x0 < 2 * PX || box[3] - box[1] > 14 * PX || box[3] - box[1] < 4 * PX || y1 - box[3] < 1.5 * PX) return null;
+  return [box[0] / PX - 1 + ox, box[3] / PX + 1];
+}
+/** the number printed over the start of a page's top line, as [left, top, right, bottom]. On a left-hand page it's the page's own, and nothing in
+    the print tells it from a bar number: it's left out either way and the bar number drawn instead */
+function folio(im, s, ox) {
+  const at = v => Math.round((v - ox) * PX), x0 = Math.max(0, at(s.x0 - 24)), x1 = Math.min(im.w, at(s.x0 + 45)), y1 = Math.round((s.staves[0][0] - 4) * PX), on = (x, y) => im.a[y * im.w + x] > 110, start = at(s.x0 + 14);
+  let ya = null, yb = 0; for (let y = Math.max(0, Math.round((s.cuts[0] - 12) * PX)); y < y1; y++) { let n = 0; for (let x = x0; x < start; x++) if (on(x, y)) n++; if (n) { ya ??= y; yb = y; } else if (ya !== null && y - yb > 1 * PX) break; }
+  // a box beside it: the rows of the leftmost ink alone
+  if (ya !== null && yb - ya > 11 * PX) {
+    let l = null, r = 0; for (let x = x0; x < x1; x++) { let n = 0; for (let y = ya; y <= yb; y++) if (on(x, y)) n++; if (n) { l ??= x; r = x; } else if (l !== null && x - r > 2.9 * PX) break; }
+    let p = null, q = 0; for (let y = ya; y <= yb; y++) for (let x = l; x <= r; x++) if (on(x, y)) { p ??= y; q = y; }
+    ya = p; yb = q;
+  }
+  if (ya === null || yb - ya < 4.5 * PX || yb - ya > 11 * PX || y1 - yb < 1 * PX) return null;
+  let xa = null, xb = 0; for (let x = x0; x < x1; x++) { let n = 0; for (let y = ya; y <= yb; y++) if (on(x, y)) n++; if (n) { xa ??= x; xb = x; } else if (xa !== null && x - xb > (yb - ya) * .45) break; }
+  if (xa > start - 4 * PX || xb - xa > (yb - ya) * 2.6) return null;
+  // a letter that stands alone there is the bar's own mark
+  if (s.bars[0] && s.bars[0].l) { let n = 0; for (let y = 0; y < y1; y++) for (let x = x0; x < x1; x++) if ((x > xb + 1 || y > yb + 1) && on(x, y)) n++; if (n < 60) return null; }
+  return [xa / PX - .7 + ox, ya / PX - .7, xb / PX + .9 + ox, yb / PX + .9];
+}
+/** what each bar's ink takes up: for every staff how far it reaches above and below, and at every barline where the words part */
+async function prepare(j, id) {
+  const at = new Map(j.systems.map(s => [s.p + '/' + s.s, s])), tick = () => new Promise(r => setTimeout(r, Lit.on ? 0 : 120));     // gently while something else is on screen
+  Lit.song_dark = j.dark;
+  j.bars = j.bars.filter(b => at.has(b.p + '/' + b.s)); j.bars.forEach(b => { b.sys = at.get(b.p + '/' + b.s); });
+  const tall = j.systems.flatMap(s => s.staves.map(t => t[1] - t[0])).sort((a, b) => a - b); j.staff = tall[tall.length >> 1];
+  for (const s of j.systems) {
+    const own = s.staves.map(t => t[1] - t[0]).sort((a, b) => a - b);
+    s.k = j.staff / own[own.length >> 1]; s.bars = []; const seen = new Set();          // scans: every line brought to one size
+    for (const b of j.bars) if (b.sys === s && !seen.has(b.xa)) { seen.add(b.xa); s.bars.push(b); }
+    s.bars.sort((a, b) => a.xa - b.xa);
+  }
+  // what was measured is kept, so a song opens at once the next time
+  const store = 'lit11 ' + [j.pages.length, j.systems.length, j.bars.length, j.lights.length, ...j.bars.slice(0, 400).map(b => Math.round(b.xb + b.xa * 3))].reduce((h, v) => (h * 31 + v) >>> 0, 7);
+  let kept = null; try { kept = JSON.parse(localStorage.getItem(store)); } catch (e) {}
+  if (kept) j.systems.forEach((s, i) => { const o = kept[i]; s.x0 = o.x0; s.clef = o.clef; s.number = o.number; s.folio = o.folio; s.blank = o.blank; s.lead = o.lead; s.bars.forEach((b, n) => { [b.reach, b.part, b.over, b.tied] = o.bars[n]; }); });
+  const lefts = async () => { for (const pg of new Set(j.systems.map(s => s.p))) {
+    const im = await page(pg, true).catch(() => null); if (Lit.id !== id) return; if (!im) continue; const ox = j.pages[pg][2];
+    { let y0 = null, y1 = 0; const end = Math.min(im.h, 90 * PX); for (let y = 0; y < end; y++) { let n = 0; for (let o = y * im.w, x = 0; x < im.w; x++) if (im.a[o + x] > 110) n++; if (n > 1) { y0 ??= y; y1 = y; } else if (y0 !== null && y - y1 > .8 * PX) { if (y1 - y0 < 20 * PX && y1 - y0 > 4 * PX) heads[pg] = [y0 / PX, y1 / PX]; break; } } }
+    for (const s of j.systems) if (s.p === pg) {
+      const line = x => s.staves.some(st => [0, 1, 2, 3, 4].filter(n => { const y = Math.round((st[0] + (st[1] - st[0]) * n / 4) * PX); for (let d = -3; d <= 3; d++) if (im.a[(y + d) * im.w + x] > 70) return true; return false; }).length >= 4);
+      let x = Math.round((s.x0 - ox) * PX), gap = 0, at = x; while (x > 0 && gap < 5) { x--; if (line(x)) { at = x; gap = 0; } else gap++; }
+      if (s.x0 - (at / PX + ox) > 8) s.x0 = at / PX + ox;
+    }
+    await tick();
+  } };
+  const heads = [];
+  if (!kept) await lefts(); if (Lit.id !== id) return;
+  const running = pg => heads[pg] && heads.filter(h => h && Math.abs(h[0] - heads[pg][0]) < 2 && Math.abs(h[1] - heads[pg][1]) < 3).length >= 3 ? heads[pg] : null;
+  // the running title on the pages where a mark stands level with it, so that it isn't a row of its own: found by where it is on the others
+  const title = await (async () => {
+    if (kept) return null; const pg = Object.keys(heads).map(Number).filter(p => running(p)).sort((a, b) => heads[a][1] - heads[a][0] - heads[b][1] + heads[b][0])[0]; if (pg === undefined) return null;
+    const im = await page(pg, true).catch(() => null), h = running(pg); if (!im) return null; const runs = [];
+    for (let x = 0; x < im.w; x++) { let n = 0; for (let y = Math.round(h[0] * PX); y <= h[1] * PX; y++) if (im.a[y * im.w + x] > 110) n++; if (n) { const l = runs[runs.length - 1]; if (l && x - l[1] < 8 * PX) { l[1] = x; l[2] += n; } else runs.push([x, x, n]); } }
+    const mid = runs.filter(q => q[1] - q[0] > 20 * PX && Math.abs((q[0] + q[1]) / 2 - im.w / 2) < im.w * .2)[0];
+    return mid && { x0: mid[0], x1: mid[1], y0: h[0], y1: h[1], n: mid[2] };
+  })(); if (Lit.id !== id) return;
+  // the clef and key at a line's start end a little before its first note; a line opening with a rest takes its neighbours' width
+  const sp = j.staff / 4, width = j.systems.map(s => {
+    const b = s.bars[0]; if (!b) return null;
+    const xs = j.lights.filter(l => l[1] === s.p && Math.abs(l[4] - b.t[0]) < .12 && l[2] > s.x0 && l[2] < b.xb && l[3] > s.cuts[0] && l[3] < s.cuts[s.cuts.length - 1]).map(l => l[2]);
+    return xs.length ? (Math.min(...xs) - s.x0) * s.k - 1.5 * sp : null;
+  });
+  if (!kept) j.systems.forEach((s, i) => {
+    const near = [0, -1, 1, -2, 2, -3, 3].map(d => width[i + d]).filter(v => v != null).slice(0, 5).sort((a, b) => a - b), mid = near.length ? near[near.length >> 1] : 8 * sp;
+    s.clef = s.x0 + Math.max(5 * sp, width[i] != null && Math.abs(width[i] - mid) < 1.3 * sp ? width[i] : mid) / s.k;
+  });
+  if (!kept) for (const pg of new Set(j.systems.map(s => s.p))) {
+    const im = await page(pg, true).catch(() => null); if (Lit.id !== id) return; if (!im) continue;
+    const ox = j.pages[pg][2], first = j.systems.filter(s => s.p === pg).sort((a, b) => a.staves[0][0] - b.staves[0][0])[0];
+    first.number = running(pg) && running(pg)[1] < first.staves[0][0] - 8 ? [-1e3, running(pg)[1] + 1] : pageNumber(im, first, ox);
+    first.folio = folio(im, first, ox); first.blank = first.folio ? [first.folio] : [];
+    if (title && !running(pg)) { let n = 0; for (let y = Math.round(title.y0 * PX); y <= title.y1 * PX; y++) for (let x = title.x0; x <= title.x1; x++) if (im.a[y * im.w + x] > 110) n++;
+      if (Math.abs(n / title.n - 1) < .12) first.blank.push([title.x0 / PX - 1 + ox, title.y0 - 1, title.x1 / PX + 1 + ox, title.y1 + 1]); }
+    Lit.song_next = j; await ink(pg, true); Lit.song_next = null;
+    // marks printed over the clef and key, which belong to the line's first bar also where it stands in the middle of a line here; the bar number starts further left
+    for (const s of j.systems) if (s.p === pg) s.lead = s.staves.map((st, i) => {
+      let at = null, from = null, last = -99, up = 1e9, low = 0; const r0 = Math.max(0, Math.round(s.cuts[i] * PX)), r1 = Math.round((st[0] - (st[1] - st[0]) * .3) * PX), x1 = Math.round((s.clef - ox) * PX), far = Math.round((s.x0 + 12 - ox) * PX);
+      for (let x = Math.max(0, Math.round((s.x0 + 1 - ox) * PX)); x < x1; x++) {
+        let n = 0; for (let y = r0; y < r1; y++) if (im.a[y * im.w + x] > 110) { if (!n++ && x - last > 1.5 * PX) { from = x; up = 1e9; low = 0; } up = Math.min(up, y); low = Math.max(low, y); }
+        if (n) { last = x; if (at === null && from >= far && low - up > 2.5 * PX) at = from; }      // less than that: the tip of the clef or of a sharp
+      }
+      return at === null ? null : at / PX - .5 + ox;
+    });
+    for (const s of j.systems) if (s.p === pg) for (const b of s.bars) {
+      const x0 = Math.max(0, Math.round(((b === s.bars[0] ? s.clef : b.xa) - ox) * PX)), x1 = Math.min(im.w, Math.round((b.xb - ox) * PX));
+      b.reach = s.staves.map((st, i) => {
+        const r0 = Math.max(0, Math.round(s.cuts[i] * PX)), r1 = Math.min(im.h, Math.round(s.cuts[i + 1] * PX));
+        let lo = Math.round(st[0] * PX), hi = Math.round(st[1] * PX);
+        const row = y => { const x2 = i === 0 && s.number && y < s.number[1] * PX ? Math.min(x1, (s.number[0] - ox) * PX) : x1; let n = 0; for (let x = x0, o = y * im.w; x < x2; x++) if (im.a[o + x] > 110 && ++n > 2) return true; return false; };
+        for (let y = r0; y < lo; y++) if (row(y)) { lo = y; break; }
+        // the bar number over the clef
+        if (b === s.bars[0]) { const xa = Math.round((s.x0 + .8 - ox) * PX); for (let y = r0; y < Math.min(lo, (st[0] - (st[1] - st[0]) * .45) * PX); y++) { let n = 0; for (let x = xa; x < x0; x++) if (im.a[y * im.w + x] > 110) n++; if (n > 2) { lo = y; break; } } }
+        for (let y = r1 - 1; y > hi; y--) if (row(y)) { hi = y; break; }
+        return [st[0] - lo / PX + 1.5, hi / PX - st[1] + 1.5];
+      });
+      // a word may hang over the barline, and a letter's box or a bar number stand across it: the widest clear space near it,
+      // under each staff and over it
+      const parted = (ya, yb) => {
+        const r0 = Math.max(0, Math.round(ya * PX)), r1 = Math.min(im.h, Math.round(yb * PX)), xb = Math.round((b.xb - ox) * PX), far = Math.round(22 * PX);
+        let best = [0, xb], from = null;
+        for (let x = Math.max(0, xb - far); x <= Math.min(im.w - 1, xb + far); x++) {
+          let clear = true; for (let y = r0; y < r1; y++) if (im.a[y * im.w + x] > 90) { clear = false; break; }
+          if (clear && from === null) from = x;
+          if ((!clear || x === Math.min(im.w - 1, xb + far)) && from !== null) {
+            const mid = Math.max(from, Math.min(x, xb)), v = Math.min(x - from, 12 * PX) - Math.abs(mid - xb) * .6;
+            if (x - from >= 3 && v > best[0]) best = [v, from <= xb && xb <= x ? xb : mid === x ? x - 2 : from + 2];
+            from = null;
+          }
+        }
+        return best[1] / PX + ox;
+      };
+      b.part = s.staves.map((st, i) => parted(st[1] + sp, s.cuts[i + 1])); b.over = s.staves.map((st, i) => parted(s.cuts[i], st[0] - sp * 1.2));
+      // where a slur or a stem runs from one staff's strip into the next, the two stay as far apart as they're printed
+      b.tied = s.staves.map((st, i) => { if (i + 1 === s.staves.length) return 0; const y = Math.round(s.cuts[i + 1] * PX), h = v => { let n = 0; for (let x = x0 + 4; x < x1 - 4; x++) if (im.a[(y + v) * im.w + x] > 110) n++; return n; }; return h(-2) > 1 && h(0) > 1 && h(2) > 1 && h(0) < (x1 - x0) * .3 ? 1 : 0; });
+    }
+    await tick(); if (Lit.id !== id) return;
+  }
+  for (const b of j.bars) if (!b.reach) { const o = b.sys.bars.find(c => c.xa === b.xa); b.reach = (o && o.reach) || b.sys.staves.map(() => [8, 18]); b.part = (o && o.part) || b.sys.staves.map(() => b.xb); b.over = (o && o.over) || b.part; b.tied = (o && o.tied) || b.sys.staves.map(() => 0); }
+  if (!kept) try { localStorage.setItem(store, JSON.stringify(j.systems.map(s => ({ x0: s.x0, clef: s.clef, number: s.number, folio: s.folio, blank: s.blank, lead: s.lead, bars: s.bars.map(b => [b.reach, b.part, b.over, b.tied]) })))); } catch (e) { for (const k of Object.keys(localStorage)) if (k.startsWith('lit')) localStorage.removeItem(k); }
+  Lit.song = j; Lit.key = ''; show();
+}
+/** the staves of a system that show: those of the parts heard, or with staves=all (or nobody heard, or none of them on it) every sung one */
+function bands(sys) {
+  const heard = new Set(Lit.heard), sung = sys.singers.map((v, i) => v.length ? i : -1).filter(i => i >= 0);
+  let ks = q.get('staves') === 'all' ? sung : sung.filter(i => sys.singers[i].some(v => heard.has(v)));
+  if (!ks.length) ks = sung.length ? sung : sys.staves.map((_, i) => i);
+  return ks;
+}
+const isFirst = b => b.xa === b.sys.bars[0].xa, start = b => isFirst(b) ? b.sys.clef : b.xa, wide = b => (b.xb - start(b)) * b.sys.k;
+const short = n => { const m = n.replace(/\(.*/, '').trim().match(/^(Tenor|Bass|Soprano|Alto|Solo|Soli|Baritone|Descant|Voice|Duet|Lead)\w*\s*(\d\w?|I+V?)?\s*(upper|lower)?/i); if (!m) return n.slice(0, 5);
+  const a = { baritone: 'Bar', solo: m[2] ? 'S' : 'Solo', soli: 'Soli', descant: 'Desc', voice: '', duet: 'D', lead: 'Lead' }[m[1].toLowerCase()] ?? m[1][0]; return a + (m[2] || '') + (m[3] ? (m[3] === 'upper' ? '\u2191' : '\u2193') : ''); };
+/** a voice's colour; the deep ones lightened, to stand out from a dark picture and to let a dark head show on them */
+const shade = v => { const c = Lit.song.voices[v].colour, n = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), y = (n[0] * 3 + n[1] * 6 + n[2]) / 10, f = Math.max(0, Math.min(.5, (150 - y) / (255 - y))); return 'rgb(' + n.map(x => Math.round(x + (255 - x) * f)).join() + ')'; };
+/** the same colour deep enough for a light head to read on it, at one darkness whatever the hue (contrast with the ink about 5) */
+const deep = v => { const c = Lit.song.voices[v].colour, n = [1, 3, 5].map(i => (parseInt(c.slice(i, i + 2), 16) / 255) ** 2.2), f = .125 / (n[0] * .2126 + n[1] * .7152 + n[2] * .0722);
+  return 'rgb(' + n.map(x => Math.round(255 * Math.min(1, x * f) ** (1 / 2.2))).join() + ')'; };
+const PAD = 9;           // points before the coming bar, for a word that starts before its barline
+const STRIP = 8.5;       // points over a line for its bar numbers
+const CALM = 6;          // seconds a line should stay, where tightening can bring that
+const LEAST = .48;       // the smallest coming bar, of the staves' full size
+/** the song's bars set out in lines, for the parts now heard and the size of the picture */
+function layout() {
+  const j = Lit.song, rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const key = [Lit.id, innerWidth, innerHeight, Lit.heard.join()].join('|');
+  if (key === Lit.key) return;
+  Lit.key = key; Lit.rows.forEach(r => r.el.remove()); Lit.rows.clear(); Lit.round++;
+  const W = innerWidth - 3.6 * rem, room = innerHeight - (1.8 + 5.4 + 1.8) * rem, side = 1.6 * rem;
+  const bars = j.bars; for (const b of bars) { b.ks = bands(b.sys); b.who = b.ks.map(i => b.sys.singers[i].join()).join('/'); }
+  const clefs = bars.map(b => (b.sys.clef - b.sys.x0) * b.sys.k + 9).sort((a, b) => a - b), clef = Math.max(...clefs.filter(c => c <= clefs[clefs.length >> 1] * 1.9)), names = 13;
+  Lit.lead = names + clef;
+  /** how far the staves of some bars reach, and how high they stand together */
+  const stand = bs => {
+    const n = bs[0].ks.length, up = Array(n).fill(0), dn = Array(n).fill(0);
+    for (const b of bs) b.ks.forEach((i, m) => { if (m < n) { up[m] = Math.max(up[m], b.reach[i][0] * b.sys.k); dn[m] = Math.max(dn[m], b.reach[i][1] * b.sys.k); } });
+    let y = STRIP, last = 0; const top = up.map((u, m) => { let at = y + u;
+      if (m) for (const b of bs) { const i = b.ks[m], h = b.ks[m - 1]; if (i === h + 1 && b.tied[h]) at = Math.max(at, last + (b.sys.staves[i][0] - b.sys.staves[h][0]) * b.sys.k); }
+      last = at; y = at + j.staff + dn[m] + 1.5; return at; });
+    return { up, dn, top, h: y };
+  };
+  const pack = (bars, k, court, hx = 1) => {
+    // least cost over the stretch: full lines, with a note held over a barline kept on one where that costs little
+    const n = bars.length, cost = Array(n + 1).fill(Infinity), from = Array(n + 1).fill(0), full = (W - 2 * side) / (k * hx) - Lit.lead; cost[0] = 0;
+    for (let a = 0; a < n; a++) {
+      let w = 0;
+      for (let b = a; b < n; b++) {
+        w += wide(bars[b]);
+        const left = full - w - (court === 'after' && b + 1 < n ? Math.min(wide(bars[b + 1]), full * .3) : 0);
+        if (left < -.5 && b > a) break;
+        const held = bars[b].held ? .04 : 0, c = cost[a] + (b + 1 === n ? .02 : (Math.max(0, left) / full) ** 2) + .03 + held + (left < -.5 ? 2 : 0);
+        if (c < cost[b + 1]) { cost[b + 1] = c; from[b + 1] = a; }
+      }
+    }
+    const lines = []; for (let e = n; e > 0; e = from[e]) lines.unshift({ bars: bars.slice(from[e], e) });
+    for (const l of lines) { l.w = l.bars.reduce((s, b) => s + wide(b), 0); l.m = stand(l.bars); }
+    return lines;
+  };
+  if (!bars[0].told) bars.forEach(b => { b.told = true; b.held = j.lights.some(l => l[4] < b.e - .05 && l[5] > b.e + .1 && l[4] >= b.t[0] - .01); });
+  const aim = (parseFloat(q.get('staff')) || 44) / 720 * innerHeight / j.staff, pick = (v, f) => [...v].sort((a, b) => a - b)[Math.floor((v.length - 1) * f)];
+  // the size, and how many lines, go by which staves show: a duet isn't kept small by a passage for everyone elsewhere
+  const runs = []; for (const b of bars) { const r = runs[runs.length - 1]; if (r && r[0].who === b.who) r.push(b); else runs.push([b]); }
+  const way = new Map();
+  for (const who of new Set(bars.map(b => b.who))) {
+    const rs = runs.filter(r => r[0].who === who), all = rs.flat(), ws = all.map(wide);
+    const twos = rs.flatMap(r => r.slice(1).map((b, i) => wide(b) + wide(r[i]))), two = twos.length ? pick(twos, .7) : pick(ws, .7), full = W - 2 * side;
+    const heights = (k, court) => rs.flatMap(r => pack(r, k, court).map(l => l.m.h));
+    let k = Math.min(aim, Math.max(aim * .75, full / (Lit.lead + two))), court = 'below', rows = Math.min(3, Math.floor(room / (pick(heights(k, court), .9) * k)) - 1);
+    if (rows < 1) { court = 'after'; rows = 1; k = Math.min(aim, Math.max(aim * .75, full / (Lit.lead + two * 1.35))); k = Math.min(k, room / pick(heights(k, court), .85)); }
+    let way1 = { k, court, rows, hx: 1 };
+    // Lines that turn every few seconds are tiring to follow: the staves a little smaller, the bars a little narrower, and the
+    // coming bar smaller and underneath, as far as that makes the turns rarer. All the lines of these parts are set out the same.
+    const secs = (k, court, hx) => { const ls = rs.flatMap(r => pack(r, k, court, hx)); return ls.reduce((s, l) => s + l.bars[l.bars.length - 1].e - l.bars[0].t[0], 0) / ls.length; };
+    const now = secs(k, court, 1);
+    if (rows === 1 && now < CALM) {
+      const ch = pick(all.map(b => stand([b]).h), .9), worth = (secs, s, hx, c) => Math.min(secs, CALM + .5) - 5 * (1 - s) - 5 * (1 - hx) - 1.5 * (1 - c); let best = worth(now, 1, 1, 1) + .4;
+      for (const s of [1, .95, .9, .86, .82]) for (const hx of [1, .95, .9]) for (const how of ['below', 'after']) {
+        const k2 = k * s; if (k2 < aim * .82 - 1e-6 && s < 1) continue;
+        const h = pick(heights(k2, how), .9) * k2, c = how === 'after' ? 1 : Math.min(1, (room - h) / (ch * k2));
+        if (how === 'below' && c * k2 < aim * LEAST) continue;
+        const v = worth(secs(k2, how, hx), s, hx, c); if (v > best) { best = v; way1 = { k: k2, court: how, rows: 1, hx, tight: true }; }
+      }
+    }
+    way.set(who, way1);
+  }
+  Lit.lines = []; Lit.sheets = [];
+  for (const r of runs) {
+    const { k, court, rows, hx, tight } = way.get(r[0].who), lines = pack(r, k, court, hx); lines.forEach(l => { l.hx = hx; });
+    for (let i = 0; i < lines.length; i += rows) Lit.sheets.push(Object.assign(lines.slice(i, i + rows), { how: court, k, hx, tight }));
+    Lit.lines.push(...lines);
+  }
+  let at = 0; for (const l of Lit.lines) { at += l.bars.length; l.next = bars[at] || null; l.t = l.bars[0].t[0]; l.e = l.bars[l.bars.length - 1].e; }
+  for (const s of Lit.sheets) {
+    const z = s[s.length - 1], c = z.next; s.t = s[0].t;
+    for (const l of s) { if (s.how === 'after' && c && c.who === z.bars[0].who) l.m = stand([...l.bars, c]); l.k = Math.min(s.k, (room - (s.tight && s.how === 'below' && c ? stand([c]).h * aim * LEAST : 0)) / l.m.h, (W - 2 * side) / ((l.w + Lit.lead) * s.hx)); }
+    if (!c) continue;
+    const m = s.how === 'after' && c.who === z.bars[0].who ? z.m : stand([c]), used = s.reduce((v, l) => v + l.m.h * l.k, 0);
+    const under = s.tight ? Math.min(z.k, (room - used) / m.h) : s.k;
+    s.court = { bars: [c], next: true, m, hx: s.hx, below: s.how === 'below' && used + m.h * under <= room + 2 };
+    s.court.k = s.court.below ? under : Math.min(z.k, room / m.h);
+  }
+  const tall = s => Math.max(s.reduce((v, l) => v + l.m.h * l.k, 0) + (s.court && s.court.below ? s.court.m.h * s.court.k : 0), s.court ? s.court.m.h * s.court.k : 0);
+  Object.assign(Lit, { room, W, side, rem, tall, high: Math.min(room, Math.max(...Lit.sheets.map(tall))) });
+  $('lit-rows').style.height = Lit.high + 'px';
+}
+/** one line of music, or the coming bar alone: its print and its lights */
+function build(l, k) {
+  const el = document.createElement('div'); el.className = 'lrow coming';
+  el.innerHTML = '<canvas class="print"></canvas><canvas class="glow"></canvas>' + (l.next === true ? '' : '<div class="head"></div>');
+  const clef = l.next !== true, lead = clef ? Lit.lead : PAD, pieces = []; let x = lead;
+  // neighbours in the print stay in one piece; elsewhere a new one starts
+  l.bars.forEach((b, i) => {
+    const last = pieces[pieces.length - 1], p = l.bars[i - 1];
+    b = { b, x, a: start(b) }; x += wide(b.b);
+    if (last && p.sys === b.b.sys && Math.abs(p.xb - b.b.xa) < .6) last.bars.push(b); else pieces.push({ sys: b.b.sys, ks: b.b.ks, bars: [b] });
+  });
+  const dpr = Math.min(devicePixelRatio || 1, 2), hx = l.hx || 1, w = Math.ceil((x + 4) * k * hx), h = Math.ceil(l.m.h * k), r = { l, k, hx, el, pieces, lead, clef, dpr, w, h, print: el.children[0], glow: el.children[1], head: el.children[2] };
+  for (const c of [r.print, r.glow]) { c.width = w * dpr; c.height = h * dpr; c.style.width = w + 'px'; c.style.height = h + 'px'; }
+  el.style.width = w + 'px'; el.style.height = h + 'px';
+  if (r.head) { r.head.style.top = STRIP * k + 'px'; r.head.style.height = h - STRIP * k + 'px'; }
+  const of = (p, l) => { const b = p.bars.find(c => l[2] >= c.b.xa - 1 && l[2] <= c.b.xb + 1 && l[4] < c.b.e + .05 && l[5] > c.b.t[0] - .05), m = p.ks.findIndex(i => l[3] > p.sys.cuts[i] - 4 && l[3] < p.sys.cuts[i + 1] + 4);
+    return b && m >= 0 ? { v: l[0], on: l[4], off: l[5], x: b.x + (l[2] - b.a) * p.sys.k, y: r.l.m.top[m] + (l[3] - p.sys.staves[p.ks[m]][0]) * p.sys.k } : null; };
+  r.lights = pieces.flatMap(p => Lit.song.lights.filter(l => l[1] === p.sys.p).map(l => of(p, l)).filter(Boolean));
+  draw(r); $('lit-rows').appendChild(el); return r;
+}
+/** whether the print has its bar number over the start of this line, where it shows */
+function printed(im, s, up) {
+  const ox = Lit.song.pages[s.p][2], x0 = Math.round((s.x0 + .8 - ox) * PX), x1 = Math.round((s.x0 + 16 - ox) * PX); let n = 0;
+  for (let y = Math.round(Math.max(s.cuts[0], s.staves[0][0] - up / s.k) * PX); y < (s.staves[0][0] - Lit.song.staff * .45) * PX; y++) for (let x = x0; x < x1; x++) if (im.a[y * im.w + x] > 110) n++;
+  return n > 40;
+}
+async function draw(r) {
+  const j = Lit.song, look = [Lit.words, Lit.dark].join(), round = Lit.round; if (r.drawn === look) return; r.drawn = look;
+  const ims = new Map();
+  try { for (const p of r.pieces) if (!ims.has(p.sys.p)) ims.set(p.sys.p, await ink(p.sys.p)); } catch (e) { r.drawn = ''; return; }
+  if (round !== Lit.round || r.drawn !== look) return;
+  const g = r.print.getContext('2d'), K = r.k * r.dpr, Kx = K * r.hx, m = r.l.m;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, r.print.width, r.print.height); g.imageSmoothingQuality = 'high';
+  /** print between xa and xb of a system, from row ya to yb, with xa at x */
+  const put = (sys, xa, xb, ya, yb, x, top, st) => {
+    const im = ims.get(sys.p), ox = j.pages[sys.p][2]; xa = Math.max(xa, ox); if (xb <= xa || yb <= ya) return;
+    g.drawImage(im.c, (xa - ox) * PX, ya * PX, (xb - xa) * PX, (yb - ya) * PX, x * Kx, (top + (ya - st) * sys.k) * K, (xb - xa) * sys.k * Kx, (yb - ya) * sys.k * K);
+  };
+  r.pieces.forEach((p, n) => p.ks.forEach((i, s) => {
+    const sys = p.sys, st = sys.staves[i], top = m.top[s], a = p.bars[0], z = p.bars[p.bars.length - 1], y0 = Math.max(sys.cuts[i], st[0] - m.up[s] / sys.k), y1 = Math.min(sys.cuts[i + 1], st[1] + m.dn[s] / sys.k), mid = st[1] + j.staff / 4 / sys.k;
+    if (n === 0 && r.clef) put(sys, sys.x0 + .8, sys.clef, Math.max(sys.cuts[i], st[0] - j.staff * .45), Math.min(sys.cuts[i + 1], st[1] + j.staff * .72), r.lead - (sys.clef - sys.x0 - .8) * sys.k, top, st[0]);
+    if (isFirst(a.b) && n === 0 && r.clef) { const X0 = a.x - (sys.clef - sys.x0 - .8) * sys.k; put(sys, sys.x0 + .8, sys.clef, y0, st[0] - j.staff * .45, X0, top, st[0]);  put(sys, sys.x0 + .8, sys.clef, st[1] + j.staff * .72, y1, X0, top, st[0]); }
+    const from = a.a, to = z.b.xb + .6, X = x => a.x + (x - a.a) * sys.k;
+    const num = i === 0 && sys.number && sys.number[1] > y0 ? sys.number : null, high = st[0] - j.staff * .3 / sys.k, closes = z.b.xb === sys.bars[sys.bars.length - 1].xb;
+    const before = isFirst(a.b) ? null : sys.bars[sys.bars.findIndex(b => b.xa === a.b.xa) - 1], oa = before ? before.over[i] : from, oz = closes ? to + 6 : z.b.over[i];
+    if (!before && !(n === 0 && r.clef) && sys.lead && sys.lead[i] != null) put(sys, sys.lead[i], from, y0, high, X(sys.lead[i]), top, st[0]);
+    if (num) put(sys, oa, Math.min(oz, num[0]), y0, Math.min(high, num[1]), X(oa), top, st[0]);
+    put(sys, oa, oz, num ? num[1] : y0, high, X(oa), top, st[0]);
+    put(sys, from, to, Math.max(y0, high), Math.min(mid, y1), X(from), top, st[0]);
+    // the words are parted between two lines where there is room between them, not always at the barline
+    const wa = before ? before.part[i] : n === 0 && r.clef ? from : from - 8, wz = closes ? to + 8 : z.b.part[i];
+    put(sys, wa, wz, mid, y1, X(wa), top, st[0]);
+  }));
+  // the bar numbers, and the letters where the staff they're printed over isn't showing
+  g.setTransform(Kx, 0, 0, K, 0, 0); g.fillStyle = Lit.dark ? '#c9d3e4' : '#444'; g.strokeStyle = g.fillStyle; g.textBaseline = 'alphabetic';
+  for (const p of r.pieces) for (const c of p.bars) {
+    let x = c.x + 1; g.font = 'italic 7.5px Georgia, serif'; if (!(p === r.pieces[0] && r.clef && isFirst(c.b) && p.ks[0] === 0 && printed(ims.get(p.sys.p), p.sys, m.up[0]))) g.fillText(c.b.n, x, STRIP - 1.6); x += g.measureText(c.b.n).width + 3;
+    if (c.b.l && String(c.b.l) !== String(c.b.n) && p.ks[0] > 0) { g.font = 'bold 7.5px Georgia, serif'; const w = g.measureText(c.b.l).width; g.lineWidth = .6; g.strokeRect(x, .6, w + 4, STRIP - 1.2); g.fillText(c.b.l, x + 2, STRIP - 1.8); }
+  }
+  if (r.clef) {
+    const p = r.pieces[0], x = r.lead - (p.sys.clef - p.sys.x0) * p.sys.k, y0 = m.top[0], y1 = m.top[m.top.length - 1] + j.staff;
+    g.fillRect(x, y0, .7, y1 - y0);
+    if (m.top.length > 1) { g.fillRect(x - 3.4, y0 - 1.6, 1.9, y1 - y0 + 3.2); g.beginPath(); for (const [y, d] of [[y0 - 1.6, -1], [y1 + 1.6, 1]]) { g.moveTo(x - 3.4, y); g.quadraticCurveTo(x - .6, y, x + 1.6, y + d * 2); g.quadraticCurveTo(x - .6, y - d * 1.1, x - 3.4, y - d * 1.1); } g.fill(); }
+    g.font = '700 7.4px "Avenir Next Condensed", "Arial Narrow", sans-serif'; g.textBaseline = 'middle';
+    p.ks.forEach((i, s) => { const vs = p.sys.singers[i]; vs.forEach((v, n) => { g.fillStyle = shade(v); g.fillText(short(j.voices[v].name), 0, m.top[s] + j.staff / 2 + (n - (vs.length - 1) / 2) * 7.2, 13); }); });
+  }
+  r.mask = null; r.lit = null;
+}
+function light(r, t, now) {
+  const g = r.glow.getContext('2d'), heard = new Set(Lit.heard), K = r.k * r.dpr, Kx = K * r.hx, at = new Map(), sp = Lit.song.staff / 4;
+  for (const l of r.lights) if (l.on <= t && t < l.off && heard.has(l.v)) { const k = l.x.toFixed(1) + '/' + l.y.toFixed(1); at.has(k) ? at.get(k).push(l) : at.set(k, [l]); }
+  if (r.head) r.head.style.display = now ? '' : 'none';
+  if (now) {
+    const c = r.pieces.flatMap(p => p.bars.map(c => ({ ...c, k: p.sys.k }))).filter(c => c.b.t[0] <= t + .002).pop() || { ...r.pieces[0].bars[0], k: r.pieces[0].sys.k }, b = c.b;
+    const k = Math.max(0, b.t.filter(u => u <= t + .002).length - 1), t1 = b.t[k + 1] ?? b.e, x0 = Math.max(b.x[k], c.a), x1 = b.x[k + 1] ?? b.xb;
+    r.head.style.transform = `translateX(${(c.x + (x0 + (x1 - x0) * Math.min(1, Math.max(0, (t - b.t[k]) / Math.max(t1 - b.t[k], 1e-6))) - c.a) * c.k) * r.k * r.hx - 1}px)`;
+  }
+  const key = [...at].map(([k, v]) => k + v.map(l => l.v).join()).join('|') + Lit.dark;
+  if (r.lit === key) return; r.lit = key;
+  g.setTransform(Kx, 0, 0, K, 0, 0); g.clearRect(0, 0, r.w / r.hx, r.h);
+  for (const ls of at.values()) {
+    ls.sort((a, b) => a.v - b.v);
+    const { x, y } = ls[0], rx = 1.45 * sp, ry = 1.05 * sp, each = 2 * ry / ls.length;
+    g.save(); g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.clip();
+    ls.forEach((l, i) => { g.fillStyle = Lit.dark ? deep(l.v) : shade(l.v); g.fillRect(x - rx, y - ry + i * each, 2 * rx, each + .2); });
+    // the head itself, in the print's own ink: light on a deep colour in dark mode, dark on a bright one in light mode
+    const c = document.createElement('canvas'), X = Math.round((x - rx) * Kx), Y = Math.round((y - ry) * K), w = c.width = Math.ceil(2 * rx * Kx) + 1, h = c.height = Math.ceil(2 * ry * K) + 1, q = c.getContext('2d');
+    q.drawImage(r.print, X, Y, w, h, 0, 0, w, h); q.globalCompositeOperation = 'source-in'; q.fillStyle = Lit.dark ? '#f6efd9' : '#101010'; q.fillRect(0, 0, w, h);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(c, X, Y); g.restore();
+    // a bright rim, so the deep colour still catches the eye against the dark
+    if (Lit.dark) { const e = .16 * sp; g.save(); g.lineWidth = e; ls.forEach((l, i) => { g.save(); g.beginPath(); g.rect(x - 2 * rx, i ? y - ry + i * each : y - 2 * ry, 4 * rx, i && i < ls.length - 1 ? each : each + ry); g.clip();
+      g.strokeStyle = shade(l.v); g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.stroke(); g.restore(); }); g.restore(); }
+  }
+}
+function place(t) {
+  if (!Lit.song) return;
+  layout();
+  const box = $('lit'); box.classList.toggle('dark', Lit.dark);
+  if (q.get('see')) box.style.setProperty('--see', parseFloat(q.get('see')) / 100);
+  let n = 0; while (n + 1 < Lit.sheets.length && Lit.sheets[n + 1].t <= t + .002) n++;
+  const sheet = Lit.sheets[n], turned = Lit.shownSheet !== undefined && Lit.rows.size && n === Lit.shownSheet + 1; Lit.shownSheet = n;
+  const keep = new Set(), gap = Math.max(0, Lit.high - Lit.tall(sheet)) / (sheet.length + 1 + (sheet.court && sheet.court.below ? 1 : 0));
+  const put = (key, l, k, x, y, next) => {
+    keep.add(key); let r = Lit.rows.get(key);
+    if (!r) { r = build(l, k); Lit.rows.set(key, r); if (turned) r.el.classList.add('late'); r.el.style.left = x + 'px'; r.el.style.top = y + 'px'; r.el.offsetWidth; r.el.classList.remove('coming'); setTimeout(() => r.el.classList.remove('late'), 700); }
+    r.el.style.left = x + 'px'; r.el.style.top = y + 'px'; r.x = x; r.y = y; r.el.classList.toggle('next', next); if (next) { const over = x + r.w > Lit.W - 4; r.el.classList.toggle('cut', over); r.el.style.width = Math.min(r.w, Lit.W - x - 4) + 'px'; r.el.style.overflow = over ? 'hidden' : ''; }
+    draw(r); return r;
+  };
+  if (Lit.moving) light(Lit.moving, t, false);
+  let y = gap, at = 0; for (let i = 0; i < sheet.length; i++) if (sheet[i].t <= t + .002) at = i;
+  const left = Lit.side; let last = null;
+  sheet.forEach((l, i) => { const r = put(`${n}.${i}`, l, l.k, left, y, false); light(r, t, i === at); last = r; y += l.m.h * l.k + gap; });
+  if (sheet.court) {
+    const c = sheet.court, k = c.k, level = c.m === sheet[sheet.length - 1].m;
+    put(`${n}.next`, c, k, c.below ? left + (Lit.lead - PAD) * sheet[0].k * c.hx : left + last.w - 2 * k, c.below ? y : level ? last.y : Math.max(0, (Lit.high - c.m.h * k) / 2), true);
+  }
+  Lit.rows.forEach((r, key) => {
+    if (keep.has(key)) return;
+    Lit.rows.delete(key);
+    if (turned && key === `${n - 1}.next`) {          // the coming bar goes to where its line starts, and its line takes over from it
+      const f = Lit.rows.get(`${n}.0`); r.el.classList.remove('next', 'cut'); r.el.style.left = left + (Lit.lead - PAD) * f.k * f.hx + 'px'; r.el.style.transform = `scale(${f.k * f.hx / r.k / r.hx}, ${f.k / r.k})`; Lit.moving = r; light(r, t, false); r.el.style.top = f.y + (f.l.m.top[0] * f.k - r.l.m.top[0] * f.k) + 'px';
+      setTimeout(() => { r.el.remove(); if (Lit.moving === r) Lit.moving = null; }, 420);
+    } else { r.el.classList.add('gone'); r.el.style.top = r.y - (turned ? Lit.rem * 6 : 0) + 'px'; setTimeout(() => r.el.remove(), 450); }
+  });
+  const ahead = Lit.sheets[n + 1]; if (ahead && Lit.ready !== Lit.key + n) { Lit.ready = Lit.key + n; ahead.flatMap(l => l.bars).concat(ahead.court ? ahead.court.bars : []).forEach(b => page(b.p).catch(() => {})); }
+}
+function frame() {
+  if (!Lit.shown) return;
+  // no further ahead than the next answer is due: a player that has stopped answering doesn't run on
+  const since = Math.min((performance.now() - Lit.at) / 1000, .4);
+  place(Lit.t + (Lit.playing ? since * Lit.speed : 0));
+  requestAnimationFrame(frame);
+}
+
 const render = broadcast ? tv : plain;
 // how far ahead of the playhead to show, in ms, for the time OBS takes to put the page in the picture
 const LEAD = parseFloat(q.get('lead')) >= 0 ? parseFloat(q.get('lead')) : 100;
@@ -565,8 +1050,8 @@ async function poll() {
   try {
     const r = await fetch('/state?lead=' + LEAD, { cache: 'no-store' });
     const t = await r.text();
-    if (t !== last) { last = t; const s = JSON.parse(t); breaking(s); render(s); card(s); announce(s); }
-  } catch (e) { last = ''; render(null); card(null); announce(null); }
+    if (t !== last) { last = t; const s = JSON.parse(t); lit(s); breaking(s); render(s); card(s); announce(s); }
+  } catch (e) { last = ''; lit(null); render(null); card(null); announce(null); }
   setTimeout(poll, 100);
 }
 poll();

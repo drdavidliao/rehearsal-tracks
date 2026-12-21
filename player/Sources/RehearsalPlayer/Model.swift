@@ -32,6 +32,9 @@ struct SongMap: Codable {
     let voices: [VoiceSpec]?
     /// for a map without `voices`: what to call S, A, T, B and A2. "A2": "Solo" makes A2 a soloist.
     let part_names: [String: String]?
+    /// page text for the lit score to leave out, as [page from 0, x0, y0, x1, y1] in points from the page's top left: a title page's
+    /// credits standing level with the first line's tempo mark, which no cut can part. Only ink wholly inside a box goes.
+    let hide: [[Double]]?
 }
 
 extension SongMap {

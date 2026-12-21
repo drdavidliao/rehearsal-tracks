@@ -17,12 +17,16 @@ final class ChyronServer {
     private let ports: [UInt16]
     private var listener: NWListener?
     private let state: (Double?, Double) -> [String: Any]
+    /// answers /lit/..., whenever it's ready and on any queue: route, query, and what to call with a type and the bytes (nil: not there)
+    typealias Lit = (String, [String: String], @escaping (String, Data?) -> Void) -> Void
+    private let lit: Lit?
     private let tell: (String) -> Void
     private var toldNone = false
 
-    init(ports: [UInt16] = ChyronServer.ports, state: @escaping (Double?, Double) -> [String: Any], tell: @escaping (String) -> Void) {
+    init(ports: [UInt16] = ChyronServer.ports, state: @escaping (Double?, Double) -> [String: Any], lit: Lit? = nil, tell: @escaping (String) -> Void) {
         self.ports = ports
         self.state = state
+        self.lit = lit
         self.tell = tell
         listen(0)
     }
@@ -86,6 +90,12 @@ final class ChyronServer {
 
     private func answer(_ c: NWConnection, _ path: String) {
         let route = path.split(separator: "?").first.map(String.init) ?? "/"
+        if route.hasPrefix("/lit/"), let lit {
+            let q = Dictionary((URLComponents(string: path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+            return lit(route, q) { type, data in
+                if let data { self.send(c, "200 OK", type, data) } else { self.send(c, "404 Not Found", "text/plain", Data("not here".utf8)) }
+            }
+        }
         let (status, type, body): (String, String, Data)
         switch route {
         case "/state":
@@ -105,6 +115,10 @@ final class ChyronServer {
         default:
             (status, type, body) = ("404 Not Found", "text/plain", Data("not here".utf8))
         }
+        send(c, status, type, body)
+    }
+
+    private func send(_ c: NWConnection, _ status: String, _ type: String, _ body: Data) {
         let head = "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n"
             + "Cache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n"
         c.send(content: Data(head.utf8) + body, completion: .contentProcessed { _ in c.cancel() })

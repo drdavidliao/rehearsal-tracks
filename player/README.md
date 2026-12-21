@@ -69,6 +69,13 @@ it change little from bar to bar and fall less readily than rise, and prints the
 singing that bends the time inside a bar (where the MusicXML has the instrumental part, its attacks on the `I` stem
 count too, so an introduction or interlude nobody sings in is timed as well), and `--pin BAR.BEAT=SECONDS` fixes a measured time the fit must pass through.
 
+A song whose follow-along videos are made has its timing already: `--times FILE` takes the JSON file they save
+(`../steps/10-video-timing.md`, "Timings are saved") in place of every option that fits or pins a time, and `make_map_scan.py` takes
+it too. The bars follow the file's order as sung, and every pass of a repeat has its own times. A bar of the file may also say what
+that pass sings: `"lines": {part: lyric number}` picks the verse, and `"silent": {part: [from, to]}` (quarters into the bar) rests a
+part that waits for a later time round. Run `unvoiced_check.py` all the same: a video's lights follow the voices, so its timing can be
+up to half a second off where only the instruments play through a rit or an ending, and nothing in the video shows it.
+
 Human-sung tracks are sung freely, and on slow legato singing an attack fit can lock a beat or several bars out and still look
 right. `pitch_guide.py FOLDER XML check` says how many of the map's notes the stems actually sing at the written pitch (any
 octave): over 0.9 is right, far less is not. For such a song, make the map once, then
@@ -108,6 +115,7 @@ Predominant mixes duck it, and levels taken from them are far too soft.
 | l | loop on or off |
 | c | instruments (or click) on or off |
 | d | light or dark score |
+| n | light up notes |
 | right-click a note | mute or transpose it (on a tie: that head, or the whole tie) |
 | ⌘F | hear without fixes |
 | ⌘2 | two pages side by side |
@@ -142,6 +150,11 @@ A song's folders are its first tags: `Choir/2026 Fall/Song` gives Choir and 2026
 Light and Dark under Settings, folded at the foot of the sidebar, or `d`. `make_map.py` also writes a dark copy of the score through `dark_score.py` (it needs `pypdf`),
 drawn element by element: notes and rests with their stems, beams, flags, dots and accidentals are warm, and staves, clefs, time
 signatures, slurs and words are cool. The colors are at the top of that file. For a song without a dark copy, Dark is a filter on the page.
+
+`dark_score.py` knows the notes by the music font. A PDF from Verovio has none and draws its symbols as outlines; those are matched
+with Verovio's own shapes. For a font it doesn't know, `glyph_sheet.py score.pdf sheet.png` draws every symbol the PDF uses with its
+code; put the notes' codes in `OWN_CODES`. After making a dark copy, run `no_words.py` again, and check that the map names the copy in
+`score_dark`: without that the player turns the whole page over in one colour.
 
 ## The mix
 
@@ -286,6 +299,27 @@ attack it finds in the stem and each end to the next note or to where the sound 
 inside the note. A transpose is a Rubber Band R3 pitch shift with the formants kept, of the note with 0.3 s of sound
 either side, blended in over the same 12 ms, so the audio outside the note isn't touched at the song's own tempo. At
 another tempo the corrected voice's stem is rendered again, so its waveform changes throughout, though not its timing.
+
+## Lit scores
+
+**Light up notes** (On the score, or `n`) lights each note of the parts heard while it sounds, a colour to a part. **Words**, under it,
+shows a copy of the score without its sung words. `no_words.py` makes the copies, light and dark, in the song's `_build/no words/`:
+
+    python3 player/no_words.py "song folder" ... --check
+
+Run it again after a score changes: the switch is greyed out while a copy is older than its score. A scan's words are part of its picture, so
+it gets no copy. The scores themselves aren't touched.
+
+**Lit score** (Chyron) puts the score on the chyron page, so OBS shows it in the source it already has, with no other port: the staves
+of the parts heard, without the piano, a few bars at a time at a readable size and one dimmer bar of what comes next, on a background the camera shows through. It covers most of the camera, so it's off at each start.
+`with its words` is apart from the player's own Words switch. On the page's address, `staves=all` keeps every sung staff on, and
+`staff=44` sets how tall a staff is (in 720ths of the picture's height, where there's room), `see=62` how solid the background is (%). `LitScore.swift` works out the lights, the staves and the pages (`/lit/song`, `/lit/page`);
+the drawing is in `chyron.html`.
+
+`lit_check.py` compares the lights and the staves with the maps, with no window or sound. `lit_demo.py` shows the page at any moment for any
+parts, from a song open in the player or, with `--songs`, from a list of song folders, without a sound. `lit_shots.py` takes its picture at a size
+and reports each song's lines, staff height and any note on no line; `lit_turn.py` watches it play through a turn and counts late or missing lights. `lit_wait.py` times how long the score takes to show after it's ticked. `lights_probe.py` checks that a map's noteheads lie on the printed ones. `cut_view.py` draws one page with its cuts and staves, and `cut_moves.py` pictures each cut that moved between two `--lit-json` outputs. A map's `hide` boxes keep title-page credits off the lit score (see LIT_SCORES.md).
+[LIT_SCORES.md](LIT_SCORES.md) has the design and what's left to build.
 
 ## Tempo
 
