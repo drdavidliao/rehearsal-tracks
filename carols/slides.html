@@ -172,12 +172,12 @@ async function render(s) {
   document.body.classList.toggle('light', !!s.light);
   const sd = s.song != null ? await song(s.song, s.built) : null;
   const inSong = sd && (s.phase === 'song' || s.phase === 'ended');
-  const showWords = !s.game || s.revealed;
-  document.body.classList.toggle('nowords', !showWords);
+  const named = !s.game || s.revealed;                          // the title shows: not a guessing round, or the tune's been given
+  document.body.classList.toggle('nowords', !named || !!s.nowords);
   $('panel').classList.toggle('on', !!inSong && !s.blank);
   $('panel').style.width = (sd ? sd.config.panel * 100 : 100) + 'vw';
   if (sd) document.documentElement.style.setProperty('--opacity', sd.config.opacity ?? .8);
-  $('title').textContent = !sd ? '' : showWords ? sd.title : 'Guess the tune';
+  $('title').textContent = !sd ? '' : named ? sd.title : 'Guess the tune';
   // UP NEXT: after a song has ended, and between songs, unless blanked mid-song
   const up = s.upnext != null ? await song(s.upnext) : null;
   $('upnext').classList.toggle('on', !!up && !s.blank && (s.phase === 'ended' || s.phase === 'between'));

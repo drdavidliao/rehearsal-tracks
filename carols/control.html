@@ -68,7 +68,7 @@
   <button id="blank" title="b">Blank</button>
   <span class="seg" id="theme"><button data-v="dark">Dark</button><button data-v="light">Light</button></span>
   <span class="seg" id="view"><button data-v="tune">Tune</button><button data-v="root">Melody + root</button></span>
-  <span class="seg" id="mode"><button data-v="words">Words</button><button data-v="game">Game</button></span>
+  <span class="seg" id="mode"><button data-v="words">Words</button><button data-v="nowords">No words</button><button data-v="game">Game</button></span>
 </div>
 <div class="row"><span id="sections"></span><button id="reveal" title="r" style="margin-left:auto">Reveal</button></div>
 <input id="find" placeholder="Find words: Return makes the first next, ⇧Return goes there now" autocomplete="off">
@@ -179,6 +179,9 @@ async function jump(i, now) {
 
 async function undoJump() { if (undo.length) { restore(undo.pop()); await post(); } }
 async function toggle(k, v) { S[k] = v; await post(); }
+/* words, nowords (the title stays, nothing to guess) or game */
+function mode() { return S.game ? 'game' : S.nowords ? 'nowords' : 'words'; }
+async function setMode(m) { S.game = m === 'game'; S.nowords = m === 'nowords'; await post(); }
 async function blank() { S.blank = !S.blank; await post(); }
 async function reveal() {
   if (!S.game || S.phase !== 'song' || S.revealed) return;
@@ -212,7 +215,7 @@ function show() {
   nx.disabled = !S.blank && (S.phase === 'between' || !S.phase) && S.upnext == null;
   $('back').disabled = S.phase === 'between' && !S.blank && (S.upnext == null || S.upnext === firstSong(0)) && (S.song == null || S.upnext === S.song);
   $('blank').classList.toggle('on', !!S.blank);
-  for (const [id, val] of [['theme', S.light ? 'light' : 'dark'], ['view', S.view || 'tune'], ['mode', S.game ? 'game' : 'words']])
+  for (const [id, val] of [['theme', S.light ? 'light' : 'dark'], ['view', S.view || 'tune'], ['mode', mode()]])
     $(id).querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === val));
   $('reveal').style.visibility = S.game ? 'visible' : 'hidden';
   $('reveal').disabled = S.revealed || S.phase !== 'song';
@@ -304,7 +307,7 @@ $('add').onclick = async () => {
 $('next').onclick = next; $('back').onclick = back; $('blank').onclick = blank; $('reveal').onclick = reveal;
 $('theme').onclick = e => e.target.dataset.v && toggle('light', e.target.dataset.v === 'light');
 $('view').onclick = e => e.target.dataset.v && toggle('view', e.target.dataset.v);
-$('mode').onclick = e => e.target.dataset.v && toggle('game', e.target.dataset.v === 'game');
+$('mode').onclick = e => e.target.dataset.v && setMode(e.target.dataset.v);
 // no right-click menu anywhere in the window (the app removes it too)
 document.addEventListener('contextmenu', e => e.preventDefault());
 // buttons never keep the keyboard, so Space is always Next
@@ -318,7 +321,8 @@ document.addEventListener('keydown', e => {
   else if (k === 'b') blank();
   else if (k === 'd') toggle('light', !S.light);
   else if (k === 'p') toggle('view', (S.view || 'tune') === 'tune' ? 'root' : 'tune');
-  else if (k === 'g') toggle('game', !S.game);
+  else if (k === 'g') setMode(S.game ? 'words' : 'game');
+  else if (k === 'w') setMode(mode() === 'nowords' ? 'words' : 'nowords');
   else if (k === 'r') reveal();
   else if (k === 'f') { $('find').focus(); }
   else return;
@@ -372,7 +376,7 @@ async function watchBuilds() {
   setTimeout(watchBuilds, 2000);
   S = await getJSON('/state');
   if (!S.phase) {        // a new session: the top of the set, words on
-    S = { phase: 'between', song: null, upnext: firstSong(0), view: S.view || 'tune', light: !!S.light, game: false, blank: false };
+    S = { phase: 'between', song: null, upnext: firstSong(0), view: S.view || 'tune', light: !!S.light, game: false, nowords: false, blank: false };
     await post();
   } else { sd = await slides(S.song); await post(); }      // posted at once, so the state names the build it was made on
 })();

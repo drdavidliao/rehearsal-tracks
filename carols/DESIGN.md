@@ -66,10 +66,10 @@ together. The build (`carols/build.py`) is Python and runs before the call, neve
   - **The Next button** is large and always says what it will do: `Next line`, `End song`, `Clear`, `Start: Second
     Carol`. **◀ Back** undoes the last press.
   - **Two-way switches** show both settings with the current one lit: `Dark | Light`, `Tune | Melody + root`,
-    `Words | Game`. **Blank** goes with them.
+    and the three-way `Words | No words | Game`. **Blank** goes with them.
 - **Keys.** A click on any button works without taking the keyboard from the call app. The only keys that reach the
   app from anywhere are **Page Down** (Next) and **Page Up** (Back), fn+↓ and fn+↑ on a laptop keyboard, which nobody types in
-  a chat; another pair can be chosen in the app's settings. Every other key (Space for Next, ← →, `d`, `p`, `b`, ⌘Z, the Find box) works only after a click on the control
+  a chat; another pair can be chosen in the app's settings. Every other key (Space for Next, ← →, `d`, `p`, `b`, `w`, `g`, ⌘Z, the Find box) works only after a click on the control
   window's frame or Find box makes it the key window. A border round the window shows when it is, `Keys here` in it;
   a click back in the call app returns the keyboard there.
 - **What it can't see**: whether OBS is actually sending the slides. The pianist's check is the call app's own picture of
@@ -124,7 +124,10 @@ jumps to it at once. ⌘Z goes back to where the slides were before any jump.
 redraws the same lines with the tune alone, or with the root of each chord under it on the same staff (stems down, as long
 as the chord lasts, struck again at each barline, at least a third under the tune); the words still go under the staff. The lines stay one phrase each, so where they are doesn't change.
 
-**Guess the carol.** `Words | Game` switched to Game makes every song a guessing round until it's switched back. Each
+**No words.** `No words` (key `w`) hides the sung words and keeps the title and everything else, for a singer who falls back
+on the words when they're there and follows the notes when they aren't. It stays until it's switched back.
+
+**Guess the carol.** The same switch set to Game (key `g`) makes every song a guessing round until it's switched back. Each
 song then starts with the newsflash slamming in `GUESS THE TUNE` where its name would be, and the tag reads `GUESS THE
 TUNE`; the words and the title are hidden, and between songs the tag reads `UP NEXT · GUESS THE TUNE`. The tune, the
 chords and the place numbers stay. Use it with Tune, since the lower parts give little away. The
@@ -146,7 +149,7 @@ and brings the words back for this song; the next song is a guessing round again
   again, or Next, brings back the same two lines. UP NEXT isn't shown while Blank, as the song isn't over.
 - **The pianist is lost**: the control window labels the two lines the singer sees.
 - **The app quits or crashes**: the slides empty to the camera. Reopened within 10 minutes it comes back on the same song,
-  line, Blank and Game; later, it opens at the top of the set as on a new call.
+  line, Blank and the words switch; later, it opens at the top of the set as on a new call.
 - **The hot keys can't be registered** (another app has them): the control window says so in red under Next, and its
   buttons still work.
 
