@@ -1,0 +1,128 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ciab player</title>
+<style>
+:root{color-scheme:dark;--bg:#1e1e20;--ink:#ecebe7;--dim:#9b9ba3;--line:#3a3c43;--hot:#ff8a4c;--sel:#ff8a4c2b;--note:#f4e5b4;--staff:#9eaec6;--faint:#857b5c} /* the Rehearsal Player's dark score: ../player/dark_score.py */
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 -apple-system,system-ui,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:7px 12px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+button,select,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;padding:4px 10px}button:hover{border-color:var(--dim)}
+#play{background:var(--hot);border-color:var(--hot);color:#fff;font-weight:600;min-width:84px}#play{color:#1a1206}
+#where{font-variant-numeric:tabular-nums;font-weight:600;min-width:62px}select{max-width:100%}#takes{width:250px}#parts,#along{font-size:14px}
+a{color:var(--hot)}#msg{flex-basis:100%;color:var(--dim)}#msg:empty{display:none}#along{flex-basis:100%;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}#sing{border-color:var(--hot);color:var(--hot);font-weight:600}#sing.on{background:var(--hot);color:#fff}#tryRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;flex-basis:100%}#tryRow label{display:flex;gap:6px;align-items:center}#tBal{padding:0;width:110px;accent-color:var(--hot)}#sLev{width:90px;height:8px;border-radius:4px;background:#8884;overflow:hidden}#sLev i{display:block;height:100%;width:0;background:var(--hot)}button:disabled,select:disabled,input:disabled{opacity:.4}#msg.bad{color:var(--hot)}#new{border-color:var(--hot);color:var(--hot);font-weight:600}
+#paper{position:relative;padding:4px 0 50vh;cursor:pointer;user-select:none;-webkit-user-select:none}#paper svg{display:block;width:100%;height:auto;color:var(--ink)}
+#svg{padding:0 12px}#svg svg{fill:currentColor}#paper svg *{color:inherit}#svg g.mNum{transform:translateY(-330px)}#cur{position:absolute;width:2px;background:var(--hot);border-radius:1px;pointer-events:none;display:none}
+#parts{flex-basis:100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center}#parts small{color:var(--dim)}#parts button{padding:3px 10px}#parts button[aria-pressed=false]{color:var(--dim);border-style:dashed;text-decoration:line-through}#parts button[aria-pressed=true]{border-color:var(--ink)}
+#paper #svg svg{color:var(--staff)}#svg :is(g.note,g.rest,g.mRest,g.beam,g.beamSpan,g.bTrem,g.chord){color:var(--note)}#svg :is(g.verse,g.harm,g.dir){color:var(--staff)}
+#svg g[color="#A6A6A6"]{color:var(--faint);fill:var(--faint);stroke:var(--faint)}#svg g[color="#A6A6A6"] :is(g.verse,g.verse *){color:var(--staff);fill:var(--staff);stroke:none}
+.sel{position:absolute;background:var(--sel);pointer-events:none;border-radius:4px}[hidden],.picking .folded{display:none!important}
+#leaf{position:fixed;right:14px;bottom:8px;z-index:6;display:flex;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:3px}#leaf[hidden]{display:none}#leaf button{width:64px;height:40px;font-size:28px;line-height:1;padding:0 0 4px;border-radius:9px}#leaf button:disabled{opacity:.3}#leafBars{min-width:64px;text-align:center;font-variant-numeric:tabular-nums}body{padding-bottom:70px}
+[data-ic]::before{content:'';display:inline-block;width:11px;height:12px;margin-right:7px;vertical-align:-1px;background:currentColor}
+[data-ic=play]::before{clip-path:polygon(0 0,100% 50%,0 100%)}
+[data-ic=pause]::before{clip-path:none;background:linear-gradient(90deg,currentColor 36%,transparent 36% 64%,currentColor 64%)}[data-ic=stop]::before{height:11px}[data-ic=rec]::before{height:11px;border-radius:50%;background:#e5484d}
+[data-ic=again]::before,[data-ic=once]::before{content:'↻';background:none;width:auto;height:auto;font-size:1.15em;line-height:1;vertical-align:0}[data-ic=once]::before{content:'↻✕'}
+</style></head><body>
+<header><button id="play" disabled>Play</button><span id="where"></span>
+<label>Bars <input id="go" size="7" placeholder="25-32" autocomplete="off" title="25, Enter: play from bar 25. 25-32, Enter: repeat bars 25 to 32."></label>
+<label><span aria-hidden="true">🐇</span> Speed <select id="speed"><option value=".5">50%</option><option value=".75">75%</option><option value="1" selected>100%</option></select></label>
+<label><span aria-hidden="true">🔍</span> Size <select id="size"><option value="fit" selected>fit</option><option value="24">small</option><option value="32">medium</option><option value="40">large</option></select></label>
+<a id="board" href="/board" hidden>Board</a><select id="takes" aria-label="Version" hidden></select><button id="new" hidden>Play the new version</button><button id="clear" hidden></button><button id="rec">Record talking</button><div id="demo" hidden></div><div id="pick" hidden></div><div id="parts" role="group" aria-label="Parts you hear" hidden></div><div id="along" hidden></div><div id="msg" role="status"></div></header>
+<div id="paper"><div id="svg"></div><div id="cur"></div></div>
+<nav id="leaf" aria-label="Page turn" hidden><button id="leafBack" aria-label="Page back" title="Page Up">‹</button><span id="leafBars"></span><button id="leafNext" aria-label="Next page" title="Page Down">›</button></nav>
+<script>
+const $=i=>document.getElementById(i),au=new Audio();au.preservesPitch=true;
+const scale=()=>{const v=$('size').value,n=cur.staves||0;return v!=='fit'?+v:n>6?22:40};                                                     // fit: a line of the study score in the window
+let takes=[],cur=null,cols=[],bars=[],sel=null,loading=0,url=null,waiting=null,drag=null,width=0,followed=-1;
+const name=t=>`Bars ${t.bars[0]}–${t.bars[1]}, ${t.kind==='sketch'?'on “ah”':t.kind==='shifted'?'pitches shifted':t.kind==='paul'?'Perfect Paul':'with words'}${t.note?': '+t.note:''} (${t.id.slice(11,13)}:${t.id.slice(13,15)})`;
+const spb=()=>60/cur.bpm,hold=()=>cur.hold||[0,0], // a held first note: [its quarters, seconds added], the cursor crossing it slowly
+  T=q=>{const[h,x]=hold();return cur.lead_in+q*spb()+(h?x*Math.min(1,q/h):0)},
+  Q=t=>{const[h,x]=hold(),u=Math.max(0,t-cur.lead_in),e=h*spb()+x;return(h&&u<e?u/e*h:(u-x)/spb())+.005}; // the browser rounds a seek down: a hair later, or the bar before shows
+const barAt=q=>{let b=bars[0];for(const x of bars)if(x.q<=q+1e-4)b=x;return b};
+// which parts sound: all of the take's own mix, or the ones ticked, mixed by the server
+let on=null;const label=s=>cur.pick&&['I','II','P'].includes(s)?cur.pick.names[cur.pick.targets[s==='P'?'R':s][0]]:cur.as?.[s]||(s==='piano'?'Piano':s),own=()=>cur.stems.filter(s=>!(cur.off||[]).includes(s)),audio=t=>'/audio?take='+encodeURIComponent(t.id)+(on&&cur===t&&[...on].sort().join()!==own().sort().join()?on.map(s=>'&part='+encodeURIComponent(s)).join('')+'&v='+Date.now():'');
+function parts(){const p=$('parts');p.hidden=!((cur.stems||[]).length>1);if(p.hidden)return;p.replaceChildren('Parts you hear: ',...[...cur.stems,...(cur.pick?['I','II','P']:[])].map(s=>{const b=document.createElement('button');b.textContent=label(s);b.setAttribute('aria-pressed',on.includes(s));
+    b.onclick=()=>{b.blur();const n=on.includes(s)?on.filter(x=>x!==s):[...on,s];if(n.length)hear(n)};b.ondblclick=()=>hear([s]);return b}),(()=>{const b=document.createElement('button');b.textContent='All';b.onclick=()=>{b.blur();hear(own())};return b})(),Object.assign(document.createElement('small'),{textContent:'double-click: only that one'}))}
+let mixing=0,held=null;async function hear(n){if(window.singAlong?.on())return;on=[...n];parts();window.picker?.press();const k=++mixing,t=cur;try{const r=await fetch(audio(t));if(!r.ok)throw Error((await r.json()).error);const b=await r.blob();if(k!==mixing||cur!==t)return;
+    const{at,going}=held=held||{at:au.currentTime,going:!au.paused},old=url,w=waiting;waiting=null;au.src=url=URL.createObjectURL(b);if(old)URL.revokeObjectURL(old);await new Promise((y,x)=>{au.onloadedmetadata=y;au.onerror=()=>x(Error('the audio did not load'))});if(k!==mixing)return;
+    au.playbackRate=au.defaultPlaybackRate=+$('speed').value;au.currentTime=at;waiting=w;held=null;if(going)au.play()}catch(e){if(k===mixing){held=null;bad(e)}}}
+async function draw(){ // the score at this width, and where every beat is on it
+  const id=cur.id,w=Math.round($('paper').clientWidth);width=w;const inner=w-24;
+  const r=await(await fetch(`/score?take=${encodeURIComponent(id)}&width=${inner}&scale=${scale()}`)).json();if(r.error)throw Error(r.error);if(cur.id!==id)return;
+  document.body.classList.toggle('picking',!!r.picks);$('svg').innerHTML=r.svg;const o=$('paper').getBoundingClientRect();cols=[];bars=[];
+  const el=i=>document.getElementById(i),sysOf=new Map();
+  document.querySelectorAll('#svg g.system').forEach((s,i)=>{const st=[...s.querySelector('g.measure').querySelectorAll(':scope > g.staff')].map(x=>{const p=[...x.children].filter(c=>c.tagName==='path').map(c=>c.getBoundingClientRect());return[Math.min(...p.map(b=>b.top)),Math.max(...p.map(b=>b.bottom))]});
+    const y0=Math.min(...st.map(a=>a[0]))-o.top,y1=Math.max(...st.map(a=>a[1]))-o.top;const sy={i,y0:y0-14,y1:y1+14,st:st.map(a=>[a[0]-o.top,a[1]-o.top])};s.querySelectorAll('g.measure').forEach(m=>sysOf.set(m.id,sy))});
+  const at=new Map();
+  for(const e of r.map){
+    if(e.measureOn){const m=el(e.measureOn),p=[...m.querySelectorAll(':scope > g.staff > path')].map(c=>c.getBoundingClientRect());
+      bars.push({n:+m.dataset.n,q:e.qstamp,x0:Math.min(...p.map(b=>b.left))-o.left,x1:Math.max(...p.map(b=>b.right))-o.left,sys:sysOf.get(e.measureOn)})}
+    const xs=(e.on||[]).map(i=>el(i)?.querySelector('g.notehead')?.getBoundingClientRect()).filter(Boolean);
+    if(xs.length)at.set(e.qstamp,Math.min(...xs.map(b=>b.left+b.width/2))-o.left)}
+  const end=Math.max(...r.map.map(e=>e.qstamp));bars.forEach((b,i)=>{b.end=i+1<bars.length?bars[i+1].q:end;b.i=i});
+  for(const b of bars){const inn=[...at].filter(([q])=>q>=b.q-1e-4&&q<b.end-1e-4).sort((a,c)=>a[0]-c[0]);
+    if(!inn.length||inn[0][0]>b.q+1e-4)inn.unshift([b.q,b.x0+(inn.length?Math.min(24,(inn[0][1]-b.x0)/2):12)]);
+    inn.forEach(([q,x])=>cols.push({q,x,b}));cols.push({q:b.end-1e-6,x:b.x1-2,b})}
+  followed=-1;marks();tick();window.picker?.drawn(r.picks);leaf()}
+function place(q){let i=cols.findIndex(c=>c.q>q);if(i<0)i=cols.length;const a=cols[Math.max(0,i-1)],z=cols[i];if(!a)return null;
+  return{b:a.b,x:z&&z.b===a.b?a.x+(z.x-a.x)*(q-a.q)/(z.q-a.q||1):a.x}}
+const pos=()=>window.singAlong?.t()??au.currentTime,going=()=>window.singAlong?.on()||!au.paused;                  // singing along: the server's app is playing, not au
+function tick(){if(!cur||!cols.length)return;window.singAlong?.idle();if(sel&&!au.paused&&(au.currentTime>=T(bars[sel[1]].end)-.02||au.currentTime<T(bars[sel[0]].q)-.3))au.currentTime=T(bars[sel[0]].q);
+  const p=place(Q(pos())),c=$('cur');if(!p)return;c.style.cssText=`display:block;left:${p.x-1}px;top:${p.b.sys.y0}px;height:${p.b.sys.y1-p.b.sys.y0}px`;$('where').textContent='Bar '+p.b.n;
+  if(going()&&p.b.sys.i!==followed){followed=p.b.sys.i;const h=document.querySelector('header').offsetHeight,top=$('paper').offsetTop+p.b.sys.y0,H=innerHeight-h;
+    if(top-scrollY<h||top+p.b.sys.y1-p.b.sys.y0-scrollY>innerHeight-Math.min(60,H*.1))scrollTo({top:top-h-40})}}
+(function loop(){if(going())tick();requestAnimationFrame(loop)})();
+function marks(){document.querySelectorAll('.sel').forEach(x=>x.remove());$('clear').hidden=!sel;if(!sel)return;
+  $('clear').textContent=`Stop repeating bar${sel[0]===sel[1]?'':'s'} ${bars[sel[0]].n}${sel[0]===sel[1]?'':'–'+bars[sel[1]].n}`;
+  for(let i=sel[0];i<=sel[1];i++){const b=bars[i],d=document.createElement('div');d.className='sel';d.style.cssText=`left:${b.x0}px;width:${b.x1-b.x0}px;top:${b.sys.y0}px;height:${b.sys.y1-b.sys.y0}px`;$('paper').append(d)}}
+function point(){fetch('/pointing',{method:'POST',body:JSON.stringify({take:cur.id,bars:sel?[bars[sel[0]].n,bars[sel[1]].n]:null,try:window.singAlong?.showing()||null})}).catch(()=>{})}
+async function open(t,go){const n=++loading,keep=cur&&bars.length?{bar:barAt(Q(au.currentTime)).n,sel:sel&&[bars[sel[0]].n,bars[sel[1]].n]}:null,off=keep?Q(au.currentTime)-barAt(Q(au.currentTime)).q:0;
+  const b=await(await fetch('/audio?take='+encodeURIComponent(t.id))).blob();if(n!==loading)return;
+  au.pause();held=null;cur=t;mixing++;on=t.stems?own():null;parts();waiting=null;$('new').hidden=true;$('takes').value=t.id;if(url)URL.revokeObjectURL(url);au.src=url=URL.createObjectURL(b);await new Promise((y,x)=>{au.onloadedmetadata=y;au.onerror=()=>x(Error('the audio did not load'))});
+  au.playbackRate=au.defaultPlaybackRate=+$('speed').value;sel=null;await draw();
+  if(keep?.sel){const a=bars.findIndex(x=>x.n===keep.sel[0]),z=bars.findIndex(x=>x.n===keep.sel[1]);if(a>=0&&z>=0)sel=[a,z]}
+  const here=keep&&bars.find(x=>x.n===keep.bar);au.currentTime=here?T(here.q+Math.min(off,here.end-here.q)):0;marks();point();tick();$('play').disabled=false;window.singAlong?.opened();if(go)play()}
+function play(){if(au.ended||(cur&&Q(au.currentTime)>=bars.at(-1).end))au.currentTime=sel?T(bars[sel[0]].q):0;followed=-1;au.play()}
+const toggle=()=>au.paused?play():au.pause();
+au.onplay=()=>$('play').textContent='Pause';
+au.onpause=()=>{$('play').textContent='Play';if(waiting&&!au.ended&&!window.singAlong?.busy())fresh()};au.onended=()=>{$('play').textContent='Play';if(waiting)fresh()};
+const fresh=go=>{const t=waiting;waiting=null;if(t)open(t,go).catch(bad)},bad=e=>{$('msg').className='bad';$('msg').textContent=e.message};
+$('play').onclick=toggle;$('new').onclick=()=>fresh(true);$('clear').onclick=()=>{sel=null;marks();point()};$('speed').onchange=e=>{au.playbackRate=au.defaultPlaybackRate=+e.target.value;e.target.blur()};
+$('size').onchange=e=>{const s=sel;e.target.blur();draw().then(()=>{sel=s;marks();look()}).catch(bad)};
+$('takes').onchange=e=>{const go=!au.paused;waiting=null;open(takes.find(t=>t.id===e.target.value),go).catch(bad);e.target.blur()};
+addEventListener('keydown',e=>{if(!cur||!bars.length||e.metaKey||e.ctrlKey||e.altKey||/SELECT/.test(e.target.tagName)||window.picker?.key(e)||window.singAlong?.key(e))return;const g=$('go'),typing=e.target===g;
+  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle()}
+  else if(typing&&e.key==='Enter')cue(g.value);
+  else if(e.key==='Escape'){g.value='';g.blur();sel=null;marks();point()}
+  else if(!typing&&/^\d$/.test(e.key)){g.value='';g.focus()}                                             // a number typed anywhere starts a cue
+  else if(!typing&&(e.key==='ArrowLeft'||e.key==='ArrowRight')){e.preventDefault();const q=Q(au.currentTime),b=barAt(q),lo=sel?sel[0]:0,hi=sel?sel[1]:bars.length-1; // left: this bar again, then the one before
+    au.currentTime=T(bars[Math.max(lo,Math.min(hi,e.key==='ArrowRight'?b.i+1:q-b.q>1?b.i:b.i-1))].q);followed=-1;look()}});
+function cue(v){const m=v.trim().match(/^(\d+)(?:\s*[-–\s]\s*(\d+))?$/),a=m&&bars.find(b=>b.n===+m[1]),z=m&&m[2]&&bars.find(b=>b.n===+m[2]);
+  if(!a||(m[2]&&!z)){$('go').select();$('msg').className='bad';$('msg').textContent=`This version has bars ${bars[0].n} to ${bars.at(-1).n}.`;return}
+  sel=z?[Math.min(a.i,z.i),Math.max(a.i,z.i)]:null;au.currentTime=T(bars[sel?sel[0]:a.i].q);$('go').blur();marks();point();look();play()}
+// page turns: a page is as many whole lines of music as fit between the controls and the page buttons
+const leaves=()=>{const h=document.querySelector('header').offsetHeight,o=$('paper').offsetTop-scrollY,l=[...new Set(bars.map(b=>b.sys))].map(s=>({s,t:o+s.y0,b:o+s.y1})),H=innerHeight-60,i=l.findIndex(x=>x.t>=h-2),f=l.findIndex(x=>x.b>h+20);
+  let a=i<0||(f>=0&&l[i].t>H-40)?f:i,z=a;while(l[z+1]?.b<=H+2)z++;return{l,h,H,a,z}};
+function leaf(){const n=$('leaf');n.hidden=!bars.length;if(!bars.length)return;const{l,h,H,a,z}=leaves(),on=bars.filter(b=>b.sys===l[a]?.s||b.sys===l[z]?.s);if(!on.length)return;$('leafBars').textContent=`${on[0].n}–${on.at(-1).n}`;$('leafNext').disabled=z===l.length-1&&l[z].b<=H+2;$('leafBack').disabled=a===0&&l[0].t>=h-2}
+function turn(d){if(!bars.length)return;const{l,h,H,a,z}=leaves(),to=i=>scrollTo({top:scrollY+l[i].t-h-40}),room=H-h-40;
+  if(d>0){if(l[z].b>H+2)scrollBy(0,Math.min(room,l[z].b-H+4));else if(z+1<l.length)to(z+1)}
+  else if(l[a].t<h-2)scrollBy(0,-Math.min(room,h+40-l[a].t));else if(a>0){let i=a-1;if(l[i].b-l[i].t>room){scrollBy(0,l[i].b-H);return}while(i>0&&l[a-1].b-l[i-1].t<=room)i--;to(i)}else scrollTo(0,0)}
+$('leafBack').onclick=()=>turn(-1);$('leafNext').onclick=()=>turn(1);addEventListener('scroll',leaf,{passive:true});addEventListener('resize',leaf);
+addEventListener('keydown',e=>{if((e.key==='PageDown'||e.key==='PageUp')&&bars.length){e.preventDefault();turn(e.key==='PageDown'?1:-1)}});
+function look(){tick();const s=place(Q(au.currentTime))?.b.sys;if(!s)return;const h=document.querySelector('header').offsetHeight,top=$('paper').offsetTop+s.y0;if(top-scrollY<h||top+s.y1-s.y0-scrollY>innerHeight-60)scrollTo({top:top-h-40})}
+const hit=e=>{const o=$('paper').getBoundingClientRect(),x=e.clientX-o.left,y=e.clientY-o.top;let row=null,d=1e9;for(const b of bars){const k=y<b.sys.y0?b.sys.y0-y:y>b.sys.y1?y-b.sys.y1:0;if(k<d){d=k;row=b.sys.i}}
+  if(d>60)return null;const r=bars.filter(b=>b.sys.i===row);return{b:r.find(b=>x<b.x1)||r.at(-1),x}};
+$('paper').onpointerdown=e=>{if(cur&&bars.length&&!window.singAlong?.on()&&window.picker?.down(e))return;if(cur&&e.button===0&&!window.singAlong?.on())drag=hit(e)};
+$('paper').onpointermove=e=>{if(!drag&&window.picker?.move(e))return;if(!drag||!(e.buttons&1))return;const h=hit(e);if(h&&(h.b!==drag.b||Math.abs(h.x-drag.x)>40)){drag.far=true;sel=[Math.min(drag.b.i,h.b.i),Math.max(drag.b.i,h.b.i)];marks()}};
+addEventListener('pointerup',()=>{if(window.picker?.up())return;if(!drag)return;const d=drag;drag=null;if(d.far){au.currentTime=T(bars[sel[0]].q);point();tick();return}
+  if(sel&&(d.b.i<sel[0]||d.b.i>sel[1])){sel=null;marks();point()}
+  const c=cols.filter(c=>c.b===d.b&&c.q<d.b.end-1e-3);au.currentTime=T(c.reduce((a,z)=>Math.abs(z.x-d.x)<Math.abs(a.x-d.x)?z:a).q);followed=-1;tick()});
+new ResizeObserver(()=>{if(cur&&Math.round($('paper').clientWidth)!==width){clearTimeout(draw.t);draw.t=setTimeout(()=>{const s=sel;draw().then(()=>{sel=s;marks()}).catch(bad)},200)}}).observe($('paper'));
+['play','pause','seeked'].forEach(k=>au.addEventListener(k,()=>cur&&bars.length&&window.recNote?.({take:cur.id,at:+au.currentTime.toFixed(2),playing:!au.paused,bars:sel?[bars[sel[0]].n,bars[sel[1]].n]:[barAt(Q(au.currentTime)).n]}))); // what you were hearing or pointing at while you talked
+async function poll(){try{const s=await(await fetch('/state')).json();$('board').hidden=!s.board;if(cur?.pick)window.picker?.news(s.picks);const ids=s.takes.map(t=>t.id).join();
+  if(ids!==takes.map(t=>t.id).join()){const had=takes.length;takes=s.takes;$('takes').hidden=takes.length<2;$('takes').replaceChildren(...takes.map(t=>new Option(name(t),t.id)));if(cur)$('takes').value=cur.id;
+    if(takes.length&&takes[0].id!==cur?.id){if(!cur||(au.paused&&!window.singAlong?.on()))open(takes[0]).catch(bad);else{waiting=takes[0];$('new').hidden=false}}}
+  const m=$('msg'),st=s.status;m.className=st.failed?'bad':'';
+  m.textContent=st.pid?`Singing bars ${st.bars[0]}–${st.bars[1]}${st.kind==='sketch'?' on “ah”':''}… ${Math.round(Date.now()/1000-st.since)} s`:st.failed?`Bars ${st.bars[0]}–${st.bars[1]} did not get sung: ${st.failed}`:takes.length?'':'Nothing sung yet. Ask for some bars in the chat and they will show up here.'
+}catch(e){bad(Error('The player’s server is not running. Ask Claude to start it again.'))}setTimeout(poll,2000)}poll();
+</script><script src="/rec.js"></script><script src="/along.js"></script><script src="/pick.js"></script><script>// transport icons: each button's picture follows its words (Play, Pause, Stop ...)
+{const K={play:/^Play/,pause:/^Pause/,once:/^Stop repeating/,stop:/^Stop/,rec:/^(Record|Sing along$)/,again:/^Again/};
+const ic=b=>{const t=b.textContent.trim(),k=Object.keys(K).find(k=>K[k].test(t))||'';if((b.dataset.ic||'')!==k){if(k)b.dataset.ic=k;else delete b.dataset.ic}};
+const all=()=>document.querySelectorAll('button').forEach(ic);all();new MutationObserver(all).observe(document.body,{childList:true,subtree:true,characterData:true})}</script>
+</body></html>
