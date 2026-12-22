@@ -22,7 +22,7 @@ SALA = os.path.expanduser('~/Pianos/SalamanderGrandPianoV3_48khz24bit'); SR, SR_
 CODES = dict(enumerate('_ iy ih ey eh ae aa ay aw ah ao ow oy uh uw rr yu ax ix ir er ar or ur w yx r l hx rx lx m n nx el dz en f v th dh s z sh zh p b t d k g dx tx q ch jh df'.split()))
 VOW = set('iy ih ey eh ae aa ay aw ah ao ow oy uh uw rr yu ax ix ir er ar or ur el en'.split())
 STARTS = set('p r,p l,b r,b l,t r,t w,d r,k r,k l,k w,g r,g l,f r,f l,th r,sh r,s p,s t,s k,s m,s n,s l,s w,s p r,s t r,s k r'.split(','))
-SAY = {'really': ['r iy', 'l iy'], "fav'rite": ['f ey v', 'r ix t'], 'i': ['ay'], 'oh': ['ow'], 'da': ['d aa'], 'dum': ['d ah m'], 'doo': ['d uw'], 'ooh': ['uw'], 'ah': ['aa'], 'the': ['dh ax'], 'a': ['ax'], 'to': ['t uw'], 'into': ['ih n', 't uw'], "'cause": ['k ah z'], "'em": ['ax m'], 'every': ['eh v', 'r iy']}
+SAY = {'really': ['r iy', 'l iy'], "fav'rite": ['f ey v', 'r ix t'], 'i': ['ay'], 'oh': ['ow'], 'o': ['ow'], "'neath": ['n iy th'], 'alleluia': ['ae l', 'l ey', 'l uw', 'yx ah'], 'da': ['d aa'], 'dum': ['d ah m'], 'doo': ['d uw'], 'ooh': ['uw'], 'ah': ['aa'], 'the': ['dh ax'], 'a': ['ax'], 'to': ['t uw'], 'into': ['ih n', 't uw'], "'cause": ['k ah z'], "'em": ['ax m'], 'every': ['eh v', 'r iy']}
 OPEN = {'ay': 'aa', 'aw': 'aa', 'ey': 'eh', 'oy': 'ao'}
 GLIDE = 75
 NAMES = 'C C# D Eb E F F# G Ab A Bb B'.split(); name = lambda m: f'{NAMES[m % 12]}{m // 12 - 1}'; say = lambda t: re.sub(r"[^\w']", '', t.replace('’', "'")).lower()
@@ -31,9 +31,9 @@ NAMES = 'C C# D Eb E F F# G Ab A Bb B'.split(); name = lambda m: f'{NAMES[m % 12
 def dectalk(text):
     if not os.path.exists(BIN) or os.path.getmtime(BIN) < os.path.getmtime(f'{HERE}/dtphon.c'):
         os.makedirs(os.path.dirname(BIN), exist_ok=True); subprocess.run(['clang', '-w', f'-I{DT}/include', '-o', BIN, f'{HERE}/dtphon.c', f'-L{DT}/lib', '-ltts', f'-Wl,-rpath,{DT}/lib'], check=True)
-    for _ in range(5):                                                                                                       # now and then it hangs and gives nothing
+    for k in range(5):                                                                                                       # some words before a full stop give nothing (“rest.”, “o.”), a comma does; and now and then it hangs
         with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run([BIN, f'{d}/o'], input=text, text=True, cwd=DT, capture_output=True, timeout=25, check=True); x = np.fromfile(f'{d}/o', '<i2').astype(np.float32) / 32768
+            r = subprocess.run([BIN, f'{d}/o'], input=text if not k else re.sub(r'\.$', ',', text), text=True, cwd=DT, capture_output=True, timeout=25, check=True); x = np.fromfile(f'{d}/o', '<i2').astype(np.float32) / 32768
         ph = [(CODES.get(int(a) % 256, '?'), int(b)) for a, b, _ in (l.split() for l in r.stdout.splitlines()[1:])]
         if len(x) and any(p in VOW for p, _ in ph): return x, ph
     sys.exit(f'DECtalk gave nothing for {text}')
@@ -148,6 +148,16 @@ def piano(ns, sec, total):
         if m not in made:
             k = min(have, key=lambda x: abs(x - m)); w, r = sf.read(have[k], frames=48000 * 5); w = w.mean(1); on = np.argmax(np.abs(w) > .02 * np.abs(w).max()); w = w[max(0, on - 48):]; step = 2 ** ((m - k) / 12) * r / SR; made[m] = np.interp(np.arange(0, len(w) - 1, step), np.arange(len(w)), w)
         w = made[m][:int((d * sec + .25) * SR)].copy(); f = min(len(w), int(.25 * SR)); w[-f:] *= np.linspace(1, 0, f) ** 2; s = int((LEAD + q * sec) * SR); w = w[:max(0, total - s)]; y[s:s + len(w)] += w
+    return y
+
+
+
+def steady(ns, sec, total):
+    """notes that sound as long as they are written, for held chords: a piano's die away within a bar or two. The same tone as held() in pick.js"""
+    y = np.zeros(total); tone = np.array([1, .55, .35, .18, .08, .04])
+    for q, d, m, *_ in ns:
+        s = int((LEAD + q * sec) * SR); n = min(int(d * sec * SR), total - s); t = np.arange(max(0, n)) / SR; f = 440 * 2 ** ((m - 69) / 12); w = sum(a * np.sin(2 * np.pi * f * (k + 1) * t) for k, a in enumerate(tone))
+        u = min(n // 2, int(.02 * SR)); w[:u] *= np.linspace(0, 1, u); w[n - u:] *= np.linspace(1, 0, u); y[s:s + n] += w
     return y
 
 

@@ -80,16 +80,16 @@ def drawn(path, width, scale=40, spread=12):
 
 
 def mixed(take, names):
-    """these parts of a take together, as a .wav, placed and as loud as in the take's own mix"""
-    t = json.load(open(os.path.join(take, 'take.json'))); voices = [s for s in t['stems'] if s != 'piano' and s not in t.get('off', [])]; graph = []; files = []
+    """these parts of a take together, as a .wav, placed. On a study score the pianos and held chords are lifted (dB), so that whatever is on is plainly heard, with any of the others: check_audible.py"""
+    t = json.load(open(os.path.join(take, 'take.json'))); c = t.get('pick') or {}; st = c.get('stems', {}); lift = {**{st.get(p): 4.5 for p in c.get('pianos', [])}, st.get(c.get('palette')): 3, 'P': 4.5} if c else {}; names = names or [s for s in t['stems'] if s not in t.get('off', [])]; g = lambda s: 10 ** (lift.get(s, 0) / 20); voices = [s for s in t['stems'] if s != 'piano' and s not in t.get('off', [])]; graph = []; files = []
     for s, f, p in ((x, x, w) for x, w in (('I', -.35), ('II', .35), ('P', None))) if t.get('pick') else ():                                       # the arrangement's own parts
         x = DESK.sound()
         if s not in names or not x: continue
-        l, r = (math.cos((p + 1) * math.pi / 4), math.sin((p + 1) * math.pi / 4)) if p is not None else (1, 1)
+        l, r = (math.cos((p + 1) * math.pi / 4), math.sin((p + 1) * math.pi / 4)) if p is not None else (g(s), g(s))
         graph.append(f'[{len(files) // 2}:a]pan=stereo|c0={l:.4f}*c0|c1={r:.4f}*c0[x{len(files) // 2}]'); files += ['-i', os.path.join(DESK.dir(), 'sound', f"{x['version']}-{x['stage']} {f}.flac")]
     for k, s in enumerate(t['stems']):
         if s not in names: continue
-        p = -.45 + .9 * voices.index(s) / (len(voices) - 1) if s in voices and len(voices) > 1 else None if s not in voices else 0; l, r = (math.cos((p + 1) * math.pi / 4), math.sin((p + 1) * math.pi / 4)) if p is not None else (1, 1)
+        p = -.45 + .9 * voices.index(s) / (len(voices) - 1) if s in voices and len(voices) > 1 else None if s not in voices else 0; l, r = (math.cos((p + 1) * math.pi / 4), math.sin((p + 1) * math.pi / 4)) if p is not None else (1, 1); l *= g(s); r *= g(s)
         graph.append(f'[{len(files) // 2}:a]pan=stereo|c0={l:.4f}*c0|c1={r:.4f}*c0[x{len(files) // 2}]'); files += ['-i', os.path.join(take, f'stem {k}.flac')]
     n = len(graph)
     if not n: raise ValueError('no such part')
@@ -100,7 +100,7 @@ def mixed(take, names):
 
 class Desk:
     """the picks (pick.py) of the takes that show a study score, and the worker that makes them sound (pick_sing.py)"""
-    def __init__(self): self.lock = threading.RLock(); self.key = self.picks = self.proc = None; self.log = None
+    def __init__(self): self.lock = threading.RLock(); self.saved = []; self.key = self.picks = self.proc = None; self.log = None
     def dir(self): return os.path.join(os.path.dirname(ROOT), 'picks')
 
     def open(self, take):
@@ -257,6 +257,7 @@ class H(BaseHTTPRequestHandler):
                     with tempfile.TemporaryDirectory() as w: f = os.path.join(w, 'b.flac'); along.save(f, along.compose(os.path.join(ROOT, j['take']), j)[:round(j['seconds'] * along.SR)]); self.send(open(f, 'rb').read(), 'audio/flac')
             elif u.path == '/state': self.send({'takes': takes(ROOT), 'status': status(ROOT), 'board': os.path.exists(os.path.join(ROOT, 'board.html')), 'picks': DESK.picks.st['version'] if DESK.picks else 0})
             elif u.path == '/audio' and 'part' in q: self.send(mixed(self.take(q), q['part']), 'audio/wav')
+            elif u.path == '/audio' and json.load(open(os.path.join(self.take(q), 'take.json'))).get('pick'): self.send(mixed(self.take(q), None), 'audio/wav')
             elif u.path == '/audio': self.send(open(os.path.join(self.take(q), 'audio.mp3'), 'rb').read(), 'audio/mpeg')
             elif u.path == '/score': f = self.take(q); show = os.path.join(f, 'show.musicxml'); w, z = max(300, min(2400, int(q['width'][0]))), max(18, min(60, int(q.get('scale', ['40'])[0]))); self.send(DESK.score(f, w, z) or drawn(show if os.path.exists(show) else os.path.join(f, 'score.musicxml'), w, z))
             else: self.send({'error': 'not found'}, code=404)
@@ -269,7 +270,13 @@ class H(BaseHTTPRequestHandler):
         if u.path not in ('/pointing', '/rec', '/pick') or who not in (mine if u.path == '/rec' else (None, *mine)): return self.send({'error': 'no'}, code=403)
         d = json.loads(self.rfile.read(min(200000 if u.path == '/pick' else 2000, int(self.headers.get('Content-Length') or 0))))
         if u.path == '/pick':                                                                              # {take, op, ...}: pick.py says what each takes
-            try: p = DESK.open(self.take({'take': [d.get('take')]})); return self.send({'note': p.change(d), 'version': p.st['version'], 'id': p.st['hist'][-1]['id'] if p.st['hist'] else None})
+            try:
+                take = self.take({'take': [d.get('take')]}); p = DESK.open(take)
+                if d.get('op') == 'export':                                                                # a dated copy of both scores, beside HEARD_FOLDER
+                    with p.lock: DESK.saved = p.export(json.load(open(os.path.join(take, 'take.json'))).get('score', 'Arrangement').split(' (')[0].replace('/', '-'), os.path.join(os.path.dirname(ROOT), 'saved'))
+                    return self.send({'saved': [os.path.basename(f) for f in DESK.saved]})
+                if d.get('op') == 'reveal': subprocess.run(['open', '-R', *DESK.saved], check=True) if DESK.saved else None; return self.send({})
+                return self.send({'note': p.change(d), 'version': p.st['version'], 'id': p.st['hist'][-1]['id'] if p.st['hist'] else None})
             except pick.No as e: return self.send({'no': str(e)})
             except Exception as e: return self.send({'error': f'{type(e).__name__}: {e}'}, code=500)
         if u.path == '/rec':

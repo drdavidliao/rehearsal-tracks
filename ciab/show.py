@@ -22,7 +22,7 @@ def main():
     c = json.load(open(opt['pick'])) if opt.get('pick') else {}; part = {p.get('id'): p.findtext('part-name') for p in ET.parse(f).getroot().iter('score-part')}; pal = c.get('palette'); heard = paul.read(f)
     for src, nm in [(opt.get('piano'), opt.get('piano'))] * bool(opt.get('piano')) + [(part.get(pal), c['stems'][pal])] * bool(pal):                      # the held chords are played too, off until ticked
         notes = heard[src]; k = t['stems'].index(nm) if nm in t['stems'] else len(t['stems']); level = lambda y: np.sqrt(np.mean(y[np.abs(y) > 1e-3] ** 2)); like, sr = sf.read(os.path.join(take, f'stem {t["stems"].index("piano")}.flac')); assert sr == paul.SR
-        y = paul.piano(notes, 60 / t['bpm'], len(like)); y *= level(like) / level(y); sf.write(os.path.join(take, f'stem {k}.flac'), y * min(1, .98 / np.abs(y).max()), sr)
+        y = (paul.steady if src == part.get(pal) else paul.piano)(notes, 60 / t['bpm'], len(like)); y *= level(like) / level(y); sf.write(os.path.join(take, f'stem {k}.flac'), y * min(1, .98 / np.abs(y).max()), sr)
         if nm not in t['stems']: t['stems'].append(nm)
         t['off'] = sorted({*t.get('off', []), nm})
     if opt.get('pick'): t.setdefault('as', {}).update({c['stems'][p]: n for p, n in c['names'].items() if c['stems'].get(p) in t['stems']})              # the sounds are called what their staves are called

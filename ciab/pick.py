@@ -583,6 +583,29 @@ class Picks:
         for m in out.iter('measure'): [x.attrib.pop('made', None) for x in m.findall('attributes')]
         tmp = os.path.join(self.dir, '.arr'); ET.ElementTree(out).write(tmp, encoding='utf-8', xml_declaration=True); os.replace(tmp, os.path.join(self.dir, 'arrangement.musicxml'))
 
+    def export(self, title, folder):
+        """dated copies to keep or open in a notation program: the arrangement alone, and every staff. Never writes over an earlier one."""
+        os.makedirs(folder, exist_ok=True); now = time.strftime('%Y-%m-%d %H.%M'); n = 1; kinds = ('arrangement', 'arrangement and scratchwork')
+        name = lambda k: os.path.join(folder, f'{title} - {k} {now}{f" ({n})" if n > 1 else ""}.musicxml')
+        while any(os.path.exists(name(k)) for k in kinds): n += 1
+        tempo = next((d for d in self.study.parts[self.study.conf['tune']].iter('direction') if d.find('sound[@tempo]') is not None or d.find('.//metronome') is not None), None)
+        for k, src in zip(kinds, ('arrangement', 'shown')):
+            r = ET.parse(os.path.join(self.dir, src + '.musicxml')).getroot(); w = r.find('work')
+            if w is None: w = ET.Element('work'); r.insert(0, w)
+            t = w.find('work-title'); t = ET.SubElement(w, 'work-title') if t is None else t; t.text = title
+            for x in r.iter():
+                if x.tag == 'attributes': x.attrib.pop('made', None)
+                elif x.tag == 'note': x.attrib.pop('id', None)
+            if k == 'arrangement':
+                for x in r.iter('part-name'): x.text = re.sub(r'^\d+ ', '', x.text or '')
+                m = r.find('part/measure')
+                if tempo is not None and not any(True for _ in m.iter('metronome')): m.insert(1 if m.find('attributes') is not None else 0, copy.deepcopy(tempo))
+            for d in r.iter('direction'):                                                                    # a tempo that is only for playback: print it
+                b = d.find('sound[@tempo]'); y = d.find('direction-type')
+                if b is not None and d.find('.//metronome') is None and not ''.join(y.itertext()).strip(): y.clear(); z = ET.SubElement(y, 'metronome'); ET.SubElement(z, 'beat-unit').text = 'quarter'; ET.SubElement(z, 'per-minute').text = b.get('tempo')
+            ET.ElementTree(r).write(name(k), encoding='utf-8', xml_declaration=True)
+        return [name(k) for k in kinds]
+
     def signs(self, t, st, els, oc, cl, s):
         """the 8vb lines and clef changes the picked notes had: each starts before its first note and ends after its last"""
         evs = self.st['targets'][t]['ev']; T = {(e['q'], e['v']): e for e in evs}; out = []; q = s; i = 0; home = 'GF'[st - 1]; two = len({e['v'] for e in evs if e['q'] // 96 == s // 96}) == 2; v = 0

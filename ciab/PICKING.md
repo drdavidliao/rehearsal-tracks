@@ -17,9 +17,10 @@
 
 ## The held chords
 One more draft, a grand staff of every note of the current chord (G2 to B4), held until the chord changes (`chord_staff.py`, from the chord symbols). Its treble clef is the drop-octave one of the singers' parts, so a note stands at the same height in both.
-- It is muted; "Everything" or its own headphones turn it on. It has no "missing from the source" color: it is a palette, not a proposal. A note picked from it gets the usual color in the part.
+- It sounds in a steady tone for as long as it is written. In piano it died away within two bars and seemed to be muted.
+- It starts muted; "Everything" or its own headphones turn it on. It has no "missing from the source" color: it is a palette, not a proposal. A note picked from it gets the usual color in the part.
 - With a singer's part pressed, pointing at a note rings it for the whole chord, shows a faint copy on the part's staff, and names it with its interval to the tune and the other part.
-- A click gives the part that note on "ooh" for as long as the chord lasts, and plays it at once in piano sound, from the note before, with the tune and the other part. Only that note of the block is striped.
+- A click gives the part that note on "ooh" for as long as the chord lasts, and plays it at once: first alone, then from the note before, held in a steady tone, over the tune and the other part in quiet piano (at most three bars; a part that copies the tune is heard once). All in piano, the moving tune buried the held note. Only that note of the block is striped.
 - A click fills only beats that are empty or on an ooh, and says so. Dragging along the note takes just those beats and replaces words.
 - Next chord, another pitch: the same ooh goes on, slurred. The same pitch: tied. After a rest: a new ooh. "New ooh" makes the note start afresh. The ooh/aah switch changes the line of oohs it is in, up to the next rests.
 - Up and down arrows step the last pick through the chord. Another click on the chord replaces it, the same note again takes it off. White grips trim it. Erase leaves the rest of a held ooh.
@@ -27,6 +28,14 @@ One more draft, a grand staff of every note of the current chord (G2 to B4), hel
 - The score needs about 3 s to be drawn again, so a picked note is drawn over the old picture at once and the next click need not wait.
 - An ooh is sung as a breath of its own: run together with words, DECtalk refused some phrases, and one on the same pitch had no audible start.
 - `picks.json` keeps the list of staves, so a staff added later does not shift what earlier picks point at.
+
+## Whatever is on is plainly heard
+Nobody should have to wonder whether a switched-on staff is working. No sound here is set so low that it could pass for broken, neither a staff in a mix nor a note under a preview.
+Nor is it loud: chords and pianos support the voices. Noticeable is enough.
+The mixer lifts the pianos and held chords for this (`mixed` in `serve.py`); `check_audible.py` measures every staff against the rest in every preset. Run it after any change of a sound or a level.
+
+## Saving copies
+Every change is saved as it is made. "Save score + scratchwork" also writes two dated MusicXML files into `saved/` beside the heard folder, and never over an earlier one: the arrangement alone (parts named Part I, Part II, Piano, with chord symbols and tempo), and every staff as on the page. `check_saved.py` reads them back.
 
 ## The controls
 A column at the left, so the music has the whole height; ‹ folds it to Play, the pressed tool and Undo. The hint has a fixed height, so no button moves while you work. Under 700 pixels of window width the controls go on top.
