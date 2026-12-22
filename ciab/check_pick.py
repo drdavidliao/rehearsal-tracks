@@ -79,7 +79,7 @@ def same(what):
 bar = lambda n, q=0: S.bars[n - 1][1] + round(q * 24); idx = {(s['part'], s['staff']): i for i, s in enumerate(S.staves)}; snap = lambda: json.dumps(P.st['targets'], sort_keys=True)
 raw = ET.parse(os.path.join(take, 'show.musicxml')).getroot()
 for i, s in enumerate(S.staves):                                             # every source, picked whole, comes out as it went in
-    if s['to']: continue
+    if s['to'] or s['part'] == conf.get('palette'): continue
     piano = s['part'] in conf['pianos']
     P.change({'op': 'pick', 'staff': i, 'a': 0, 'b': S.end, 'to': ['R', 'L'] if piano else ['I']}); r = ET.parse(F).getroot()
     if piano:
@@ -90,9 +90,16 @@ for i, s in enumerate(S.staves):                                             # e
     same('whole ' + s['name'])
 rnd = random.Random(int(os.environ.get('SEED', 5))); n = {}; state = [snap()]
 for k in range(int(os.environ.get('N', 150))):
-    op = rnd.choice(['pick'] * 5 + ['move'] * 4 + ['erase', 'erase', 'copy', 'undo', 'redo', 'keep', 'use', 'restore']); a = rnd.randrange(0, S.end - 96, 12); b = a + rnd.choice([12, 24, 48, 96, 180, 396]); b = min(b, S.end); to = rnd.choice([['I'], ['II'], ['I', 'II'], ['R', 'L'], ['R'], ['L']])
+    op = rnd.choice(['pick'] * 5 + (['ooh'] * 7 + ['vowel', 'fresh', 'fresh'] if S.chords else []) + ['move'] * 4 + ['erase', 'erase', 'copy', 'undo', 'redo', 'keep', 'use', 'restore']); a = rnd.randrange(0, S.end - 96, 12); b = a + rnd.choice([12, 24, 48, 96, 180, 396]); b = min(b, S.end); to = rnd.choice([['I'], ['II'], ['I', 'II'], ['R', 'L'], ['R'], ['L']])
     d = {'op': op, 'a': a, 'b': b, 'to': to}
     if op == 'pick': d['staff'] = rnd.choice([i for i, s in enumerate(S.staves) if (s['part'] in conf['pianos']) == (to[0] in 'RL')])
+    if op in ('ooh', 'vowel', 'fresh'):
+        to = d['to'] = rnd.choice([['I'], ['II'], ['I', 'II']]); d['word'] = rnd.choice(['ooh', 'aah'])
+        if op == 'ooh':
+            q, _, i, e = rnd.choice(S.chords); a = max(x for x in S.changes if x <= q); b = min([x for x in S.changes if x > q] + [max(z for _, z, *_ in S.chords)]); d.update(staff=i, m=midi(rnd.choice(e['n'])))
+            if rnd.random() < .4 and b - a > 24: a = rnd.randrange(a, b - 12, 12); b = rnd.randrange(a + 12, b + 1, 12); d['over'] = 1
+            elif rnd.random() < .5: d['toggle'] = 1
+            d.update(a=a, b=b)
     if op == 'move':
         t = rnd.choice(list(P.st['targets'])); ev = P.st['targets'][t]['ev']
         if not ev: continue
@@ -105,13 +112,30 @@ for k in range(int(os.environ.get('N', 150))):
         v = P.versions(to, a, b)
         if not v: continue
         d['before'] = rnd.choice(v)['before']
-    was = snap(); h = len(P.st['hist'])
+    was = snap(); h = len(P.st['hist']); before = copy.deepcopy(P.st['targets'])
     try: P.change(d)
     except No as e:
         n['refused'] = n.get('refused', 0) + 1
         if snap() != was: bad.append((k, op, 'refused, yet changed', str(e)))
         continue
     n[op] = n.get(op, 0) + 1; same(f'{k} {op}')
+    if op == 'ooh':                                                            # a click leaves every word alone; what was empty or on ooh is on that note, or taken off; nothing outside the beats changes
+        for t in P.st['targets']:
+            cover = lambda T, words: {(x, midi(n), e.get('o')) for e in T['ev'] if bool(e.get('o')) != words for n in e['n'] for x in range(e['q'], e['q'] + e['d'], 6)}; w0, w1, o0, o1 = cover(before[t], True), cover(P.st['targets'][t], True), cover(before[t], False), cover(P.st['targets'][t], False); inn = lambda x: d['a'] <= x[0] < d['b']
+            if t not in d['to'] and (w0, o0) != (w1, o1): bad.append((k, op, t, 'the other part changed'))
+            if {x for x in o0 if not inn(x)} != {x for x in o1 if not inn(x)}: bad.append((k, op, t, 'an ooh outside changed'))
+            if not d.get('over') and w0 != w1: bad.append((k, op, t, 'a click took words away'))
+            if t in d['to']:
+                free = {x for x in range(d['a'], d['b'], 6)} - ({x[0] for x in w0} if not d.get('over') else set()); got = {x[0] for x in o1 if inn(x) and x[1] == d['m']}
+                if got != free and not (d.get('toggle') and not any(inn(x) for x in o1)): bad.append((k, op, t, 'not the beats asked for', d, sorted(got ^ free)[:4]))
+    lyr = ET.parse(F).getroot()                                                # an ooh has its word where it starts, and only there
+    for t in ('I', 'II'):
+        want = []; p = None
+        for e in P.st['targets'][t]['ev']:
+            if e.get('o') and not e.get('ts') and not (p and p.get('o') == e['o'] and p['q'] + p['d'] == e['q'] and midi(p['n'][0]) != midi(e['n'][0]) and not e.get('nw')): want.append(e['o'])
+            p = e
+        got = [l.text for l in next(x for x in lyr.findall('part') if x.get('id') == conf['targets'][t][0]).iter('text') if l.text in ('ooh', 'aah')]
+        if got != want: bad.append((k, op, t, 'ooh words', len(got), len(want)))
     if len(P.st['hist']) > h and op not in ('redo',):                               # undo gives back exactly what was, redo what is
         now = snap(); P.change({'op': 'undo'}); u = snap(); P.change({'op': 'redo'})
         if json.loads(u) != json.loads(was): bad.append((k, op, 'undo is not exact'))
@@ -119,4 +143,7 @@ for k in range(int(os.environ.get('N', 150))):
     if len(bad) > 12: break
 again = Picks(D, Study(os.path.join(take, 'show.musicxml'), conf))
 if json.dumps(again.st['targets'], sort_keys=True) != snap(): bad.append('not the same after closing and opening')
+if S.chords:                                                                   # a staff put in above: every stretch still names the staff it came from
+    f = os.path.join(D, 'picks.json'); x = json.load(open(f)); names = x['staves']; tgt = [[(s['a'], s['b'], names[s['st']] if s['st'] is not None else None) for s in T['sp']] for T in x['targets'].values()]; raw = ET.parse(os.path.join(take, 'show.musicxml')); g = raw.getroot(); pal = conf['palette']; order = g.findall('part'); pick_ = next(p for p in order if p.get('id') == pal); g.remove(pick_); g.insert(1, pick_); raw.write(os.path.join(D, 'other.musicxml')); O = Picks(D, Study(os.path.join(D, 'other.musicxml'), conf)); now = O.st['staves']
+    if now == names or [[(s['a'], s['b'], now[s['st']] if s['st'] is not None else None) for s in T['sp']] for T in O.st['targets'].values()] != tgt: bad.append('the stretches lost their staves')
 P.view(); print(n, os.path.getsize(os.path.join(D, 'picks.json')) // 1024, 'KB'); print('no faults' if not bad else 'FAULTS'); [print('  ', x) for x in bad[:14]]

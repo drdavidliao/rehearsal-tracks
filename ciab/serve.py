@@ -247,6 +247,8 @@ class H(BaseHTTPRequestHandler):
             elif u.path == '/pick.js': self.send(open(os.path.join(HERE, 'pick.js'), encoding='utf-8').read(), 'text/javascript; charset=utf-8')
             elif u.path == '/picks/sound': self.send({'version': DESK.picks.st['version'] if DESK.picks else 0, 'sound': DESK.sound()})
             elif u.path == '/picks/before': p = DESK.open(self.take(q)); self.send([{k: v for k, v in x.items() if k != 'v'} for x in p.versions(q['to'], int(q['a'][0]), int(q['b'][0]))])
+            elif u.path == '/picks/key':
+                f = os.path.join(DESK.dir(), 'keys', f"{int(q['m'][0])}.flac"); self.send(open(f, 'rb').read(), 'audio/flac') if os.path.exists(f) else self.send({'error': 'not made yet'}, code=404)
             elif u.path == '/tries': self.send(MIC.tries(q['take'][0]))
             elif u.path in ('/try/voice', '/try/backing'):
                 j = next(x for t in takes(ROOT) for x in MIC.tries(t['id']) if x['name'] == q['name'][0])

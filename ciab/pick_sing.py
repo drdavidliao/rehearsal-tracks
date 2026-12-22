@@ -7,7 +7,7 @@ phrases that are new (a moved note, two sources joined in one breath, another pl
 Paul sings them, whole phrases at a time, and they replace it. The piano part is always played afresh.
 Writes PICKS_FOLDER/sound/VERSION-STAGE I.flac, II.flac, P.flac and then sound.json {version, stage, waiting: [[part, from, to], ...], take, failed}.
 """
-import hashlib, json, os, sys, time
+import hashlib, json, os, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import paul                                                                        # runs this file again with ciab's Python if needed
 import glob, numpy as np, soundfile as sf
@@ -38,20 +38,24 @@ SAID = {p: words(p) for p in STUDY.words if STUDY.words[p]}
 def in_force(q): S = SAID[CONF['tune']]; return S[max((k for k in S if k <= q), default=min(S))]
 
 
+OOH = {'ooh': ([], 'uw', []), 'aah': ([], 'aa', [])}
+
+
 def phrases(P, t):
     """[[(q, d, midi, phones or None, clean source index or None, moved)], ...]: a singing staff's notes, ties joined, top line, one list for each breath"""
-    ns = []; sp = P.st['targets'][t]['sp']
+    ns = []; sp = P.st['targets'][t]['sp']; fresh = set(); was = None                    # fresh: where an ooh starts or words follow one, a breath of its own
     for e, w, p in P.dress(t):
         n = max(e['n'], key=midi)
         if e.get('ts') and ns and ns[-1][0] + ns[-1][1] == e['q']: ns[-1][1] += e['d']; continue
         if ns and ns[-1][0] == e['q']:
             if midi(n) > ns[-1][2]: ns[-1][2] = midi(n)
             continue
-        s = next((s for s in sp if s['a'] <= e['q'] < s['b']), None); mv = len(n) > 3 and midi(n) != midi(n[3:6]); src = s['st'] if s and s['k'] == 'pick' and not mv else None
-        ns.append([e['q'], e['d'], midi(n), None if p is None else in_force(e['q']) if p == 'in force' else SAID[p].get(e['q']) or in_force(e['q']), src, mv])
+        if p in OOH or (was and not e.get('o')): fresh.add(e['q'])
+        was = e.get('o'); s = next((s for s in sp if s['a'] <= e['q'] < s['b']), None); mv = len(n) > 3 and midi(n) != midi(n[3:6]); src = s['st'] if s and s['k'] == 'pick' and not mv else None
+        ns.append([e['q'], e['d'], midi(n), None if p is None else OOH[p] if p in OOH else in_force(e['q']) if p == 'in force' else SAID[p].get(e['q']) or in_force(e['q']), src, mv])
     out = []
     for n in ns:
-        if out and out[-1][-1][0] + out[-1][-1][1] == n[0]: out[-1].append(n)
+        if out and out[-1][-1][0] + out[-1][-1][1] == n[0] and n[0] not in fresh: out[-1].append(n)
         else: out.append([n])
     return out
 
@@ -86,6 +90,14 @@ def sung(r):
     if not os.path.exists(f + '.json'):
         x, lead, err = paul.run(ns, {id(a): b[3] for a, b in zip(ns, r) if b[3]}, SEC * U, 25); y = resample_poly(x, SR // paul.SR_D, 1); sf.write(f + '.flac', np.clip(y / max(1, np.abs(y).max()), -1, 1), SR); json.dump({'lead': lead, 'ms': max(map(abs, err))}, open(f + '.json', 'w'))
     return sf.read(f + '.flac')[0], json.load(open(f + '.json'))['lead']
+
+
+def keys():
+    """each piano key of the held chords and an octave around, for the page to sound a note the moment it is clicked"""
+    d = os.path.join(DIR, 'keys'); os.makedirs(d, exist_ok=True)
+    for m in range(36, 85):
+        f = os.path.join(d, f'{m}.flac')
+        if not os.path.exists(f): y = paul.piano([[0, 4, m]], 1, round((LEAD + 4) * SR))[round(LEAD * SR) - 100:]; sf.write(f + '.tmp', y / max(np.abs(y).max(), 1e-9) * .5, SR, format='FLAC'); os.replace(f + '.tmp', f)
 
 
 def build(P, version, newer):
@@ -156,6 +168,7 @@ def main():
             except Exception as e:
                 import traceback; traceback.print_exc(); json.dump({'version': v, 'stage': -1, 'waiting': [], 'take': os.path.basename(TAKE), 'failed': f'{type(e).__name__}: {e}'}, open(os.path.join(DIR, 'sound.json'), 'w'))
             print(f'version {v}: {time.time() - t:.1f} s', flush=True)
+            threading.Thread(target=keys, daemon=True).start() if not os.path.exists(os.path.join(DIR, 'keys', '84.flac')) else None
         if ONCE: return
         if os.getppid() != parent: return
         time.sleep(.08)

@@ -28,7 +28,9 @@ file, and a page beside the chat plays them with a cursor on the score. For arra
   for that take, and can play a piano part the take did not have. A new take needs it run again.
 - `PICKING.md`: how picking notes into the arrangement staves and moving them works, and why.
 - `pick.js` (the page), `pick.py` (the engine: picks, moves, undo, MusicXML), `pick_sing.py` (sings and plays what changed). A take gets them with `show.py --pick=FILE`; picks are saved in `picks/` beside the heard folder.
+- `chord_staff.py IN OUT [--before=PART_ID]`: adds a grand staff of held block chords, made from the chord symbols, to a study score. Named as "palette" in the picking file, its notes go to a voice one at a time, on ooh or aah.
 - `check_pick.py` (random changes against a second model of them; env SEED, N), `check_new.py TAKE PICKS_FOLDER` (the "missing from the source" marks, derived again),
+  `check_oohs.py TAKE NEW_FOLDER SEED` (makes a whole arrangement of words and random oohs; then `pick_sing.py TAKE NEW_FOLDER --once` and check_sound on it),
   `check_sound.py PICKS_FOLDER TAKE` (are the sung pitches and piano keys the written ones; needs librosa).
 - `check_along.py PORT TAKE`: measures that line-up silently, on a server started with `CIAB_DEVICE=BlackHole2ch_UID`. 2026-12-22: 0.00 ms at
   four places over 72 s. Not measured: an interface's own converters, where the Mac's figures are trusted (Scarlett 8i6: 2.5 ms both ways).

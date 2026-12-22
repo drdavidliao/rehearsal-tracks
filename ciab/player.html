@@ -18,8 +18,17 @@ a{color:var(--hot)}#msg{flex-basis:100%;color:var(--dim)}#msg:empty{display:none
 [data-ic=play]::before{clip-path:polygon(0 0,100% 50%,0 100%)}
 [data-ic=pause]::before{clip-path:none;background:linear-gradient(90deg,currentColor 36%,transparent 36% 64%,currentColor 64%)}[data-ic=stop]::before{height:11px}[data-ic=rec]::before{height:11px;border-radius:50%;background:#e5484d}
 [data-ic=again]::before,[data-ic=once]::before{content:'↻';background:none;width:auto;height:auto;font-size:1.15em;line-height:1;vertical-align:0}[data-ic=once]::before{content:'↻✕'}
+#fold{display:none}
+@media(min-width:700px){ /* the controls in a column at the left: the music gets the whole height */
+body{padding-left:190px}#msg{grid-column:1/-1}
+header{position:fixed;left:0;top:0;bottom:0;width:190px;display:grid;grid-template-columns:1fr 1fr;align-content:start;gap:5px;padding:8px;overflow:hidden auto;scrollbar-width:thin;border:0;border-right:1px solid var(--line);font-size:13px;line-height:1.3}
+header>*{grid-column:1/-1;min-width:0;order:3}header button,header select,header input{padding:3px 6px;border-radius:7px}
+header>#play,header>#where{grid-column:auto;order:1}header>#play{min-width:0;padding:6px}#where{align-self:center;padding-left:4px;font-size:15px}#fold{display:block;position:absolute;right:4px;top:9px;width:24px;height:28px;padding:0!important;font-size:18px;line-height:1;border-color:transparent}
+header>label{order:2;display:flex;gap:6px;align-items:center}header>label>:is(input,select){width:92px;margin-left:auto}#takes{width:100%}
+header>#rec,header>#demo{order:4}header>#along{order:5;gap:5px}header>#board{order:7;grid-column:auto;align-self:center;justify-self:center}#along label{display:flex;gap:6px;align-items:center;max-width:100%}#along select{min-width:0;flex:1}#along>*{max-width:100%}header>#parts{order:6}header>#clear{order:10}header>#msg{order:12}#tryRow{gap:5px}#recSay{overflow-wrap:anywhere}
+.slim{padding-left:54px}.slim header{width:54px;grid-template-columns:1fr;overflow:hidden;padding:8px 5px}.slim header>*:not(#play,#pick,#fold){display:none!important}.slim #play{font-size:0;height:34px}.slim #play::before{margin:0}.slim #fold{position:static;width:auto;order:0}}
 </style></head><body>
-<header><button id="play" disabled>Play</button><span id="where"></span>
+<header><button id="play" disabled>Play</button><span id="where"></span><button id="fold" aria-label="Fold the controls" title="Fold the controls away">‹</button>
 <label>Bars <input id="go" size="7" placeholder="25-32" autocomplete="off" title="25, Enter: play from bar 25. 25-32, Enter: repeat bars 25 to 32."></label>
 <label><span aria-hidden="true">🐇</span> Speed <select id="speed"><option value=".5">50%</option><option value=".75">75%</option><option value="1" selected>100%</option></select></label>
 <label><span aria-hidden="true">🔍</span> Size <select id="size"><option value="fit" selected>fit</option><option value="24">small</option><option value="32">medium</option><option value="40">large</option></select></label>
@@ -27,7 +36,8 @@ a{color:var(--hot)}#msg{flex-basis:100%;color:var(--dim)}#msg:empty{display:none
 <div id="paper"><div id="svg"></div><div id="cur"></div></div>
 <nav id="leaf" aria-label="Page turn" hidden><button id="leafBack" aria-label="Page back" title="Page Up">‹</button><span id="leafBars"></span><button id="leafNext" aria-label="Next page" title="Page Down">›</button></nav>
 <script>
-const $=i=>document.getElementById(i),au=new Audio();au.preservesPitch=true;
+const $=i=>document.getElementById(i),head=document.querySelector('header'),headH=()=>getComputedStyle(head).position==='fixed'?0:head.offsetHeight,au=new Audio(); // the controls take height only when they are on top
+au.preservesPitch=true;
 const scale=()=>{const v=$('size').value,n=cur.staves||0;return v!=='fit'?+v:n>6?22:40};                                                     // fit: a line of the study score in the window
 let takes=[],cur=null,cols=[],bars=[],sel=null,loading=0,url=null,waiting=null,drag=null,width=0,followed=-1;
 const name=t=>`Bars ${t.bars[0]}–${t.bars[1]}, ${t.kind==='sketch'?'on “ah”':t.kind==='shifted'?'pitches shifted':t.kind==='paul'?'Perfect Paul':'with words'}${t.note?': '+t.note:''} (${t.id.slice(11,13)}:${t.id.slice(13,15)})`;
@@ -65,7 +75,7 @@ function place(q){let i=cols.findIndex(c=>c.q>q);if(i<0)i=cols.length;const a=co
 const pos=()=>window.singAlong?.t()??au.currentTime,going=()=>window.singAlong?.on()||!au.paused;                  // singing along: the server's app is playing, not au
 function tick(){if(!cur||!cols.length)return;window.singAlong?.idle();if(sel&&!au.paused&&(au.currentTime>=T(bars[sel[1]].end)-.02||au.currentTime<T(bars[sel[0]].q)-.3))au.currentTime=T(bars[sel[0]].q);
   const p=place(Q(pos())),c=$('cur');if(!p)return;c.style.cssText=`display:block;left:${p.x-1}px;top:${p.b.sys.y0}px;height:${p.b.sys.y1-p.b.sys.y0}px`;$('where').textContent='Bar '+p.b.n;
-  if(going()&&p.b.sys.i!==followed){followed=p.b.sys.i;const h=document.querySelector('header').offsetHeight,top=$('paper').offsetTop+p.b.sys.y0,H=innerHeight-h;
+  if(going()&&p.b.sys.i!==followed){followed=p.b.sys.i;const h=headH(),top=$('paper').offsetTop+p.b.sys.y0,H=innerHeight-h;
     if(top-scrollY<h||top+p.b.sys.y1-p.b.sys.y0-scrollY>innerHeight-Math.min(60,H*.1))scrollTo({top:top-h-40})}}
 (function loop(){if(going())tick();requestAnimationFrame(loop)})();
 function marks(){document.querySelectorAll('.sel').forEach(x=>x.remove());$('clear').hidden=!sel;if(!sel)return;
@@ -97,15 +107,16 @@ function cue(v){const m=v.trim().match(/^(\d+)(?:\s*[-–\s]\s*(\d+))?$/),a=m&&b
   if(!a||(m[2]&&!z)){$('go').select();$('msg').className='bad';$('msg').textContent=`This version has bars ${bars[0].n} to ${bars.at(-1).n}.`;return}
   sel=z?[Math.min(a.i,z.i),Math.max(a.i,z.i)]:null;au.currentTime=T(bars[sel?sel[0]:a.i].q);$('go').blur();marks();point();look();play()}
 // page turns: a page is as many whole lines of music as fit between the controls and the page buttons
-const leaves=()=>{const h=document.querySelector('header').offsetHeight,o=$('paper').offsetTop-scrollY,l=[...new Set(bars.map(b=>b.sys))].map(s=>({s,t:o+s.y0,b:o+s.y1})),H=innerHeight-60,i=l.findIndex(x=>x.t>=h-2),f=l.findIndex(x=>x.b>h+20);
+const leaves=()=>{const h=headH(),o=$('paper').offsetTop-scrollY,l=[...new Set(bars.map(b=>b.sys))].map(s=>({s,t:o+s.y0,b:o+s.y1})),H=innerHeight-60,i=l.findIndex(x=>x.t>=h-2),f=l.findIndex(x=>x.b>h+20);
   let a=i<0||(f>=0&&l[i].t>H-40)?f:i,z=a;while(l[z+1]?.b<=H+2)z++;return{l,h,H,a,z}};
 function leaf(){const n=$('leaf');n.hidden=!bars.length;if(!bars.length)return;const{l,h,H,a,z}=leaves(),on=bars.filter(b=>b.sys===l[a]?.s||b.sys===l[z]?.s);if(!on.length)return;$('leafBars').textContent=`${on[0].n}–${on.at(-1).n}`;$('leafNext').disabled=z===l.length-1&&l[z].b<=H+2;$('leafBack').disabled=a===0&&l[0].t>=h-2}
 function turn(d){if(!bars.length)return;const{l,h,H,a,z}=leaves(),to=i=>scrollTo({top:scrollY+l[i].t-h-40}),room=H-h-40;
   if(d>0){if(l[z].b>H+2)scrollBy(0,Math.min(room,l[z].b-H+4));else if(z+1<l.length)to(z+1)}
   else if(l[a].t<h-2)scrollBy(0,-Math.min(room,h+40-l[a].t));else if(a>0){let i=a-1;if(l[i].b-l[i].t>room){scrollBy(0,l[i].b-H);return}while(i>0&&l[a-1].b-l[i-1].t<=room)i--;to(i)}else scrollTo(0,0)}
-$('leafBack').onclick=()=>turn(-1);$('leafNext').onclick=()=>turn(1);addEventListener('scroll',leaf,{passive:true});addEventListener('resize',leaf);
-addEventListener('keydown',e=>{if((e.key==='PageDown'||e.key==='PageUp')&&bars.length){e.preventDefault();turn(e.key==='PageDown'?1:-1)}});
-function look(){tick();const s=place(Q(au.currentTime))?.b.sys;if(!s)return;const h=document.querySelector('header').offsetHeight,top=$('paper').offsetTop+s.y0;if(top-scrollY<h||top+s.y1-s.y0-scrollY>innerHeight-60)scrollTo({top:top-h-40})}
+$('leafBack').onclick=()=>{turn(-1);leaf()};$('leafNext').onclick=()=>{turn(1);leaf()};let anchor=null;addEventListener('scroll',leaf,{passive:true});addEventListener('resize',leaf);
+addEventListener('keydown',e=>{if((e.key==='PageDown'||e.key==='PageUp')&&bars.length){e.preventDefault();turn(e.key==='PageDown'?1:-1);leaf()}});
+$('fold').onclick=()=>{const s=document.body.classList.toggle('slim');$('fold').blur();$('fold').textContent=s?'›':'‹';$('fold').title=s?'Show the controls':'Fold the controls away';$('fold').setAttribute('aria-label',$('fold').title)};
+function look(){tick();const s=place(Q(au.currentTime))?.b.sys;if(!s)return;const h=headH(),top=$('paper').offsetTop+s.y0;if(top-scrollY<h||top+s.y1-s.y0-scrollY>innerHeight-60)scrollTo({top:top-h-40})}
 const hit=e=>{const o=$('paper').getBoundingClientRect(),x=e.clientX-o.left,y=e.clientY-o.top;let row=null,d=1e9;for(const b of bars){const k=y<b.sys.y0?b.sys.y0-y:y>b.sys.y1?y-b.sys.y1:0;if(k<d){d=k;row=b.sys.i}}
   if(d>60)return null;const r=bars.filter(b=>b.sys.i===row);return{b:r.find(b=>x<b.x1)||r.at(-1),x}};
 $('paper').onpointerdown=e=>{if(cur&&bars.length&&!window.singAlong?.on()&&window.picker?.down(e))return;if(cur&&e.button===0&&!window.singAlong?.on())drag=hit(e)};
@@ -113,7 +124,8 @@ $('paper').onpointermove=e=>{if(!drag&&window.picker?.move(e))return;if(!drag||!
 addEventListener('pointerup',()=>{if(window.picker?.up())return;if(!drag)return;const d=drag;drag=null;if(d.far){au.currentTime=T(bars[sel[0]].q);point();tick();return}
   if(sel&&(d.b.i<sel[0]||d.b.i>sel[1])){sel=null;marks();point()}
   const c=cols.filter(c=>c.b===d.b&&c.q<d.b.end-1e-3);au.currentTime=T(c.reduce((a,z)=>Math.abs(z.x-d.x)<Math.abs(a.x-d.x)?z:a).q);followed=-1;tick()});
-new ResizeObserver(()=>{if(cur&&Math.round($('paper').clientWidth)!==width){clearTimeout(draw.t);draw.t=setTimeout(()=>{const s=sel;draw().then(()=>{sel=s;marks()}).catch(bad)},200)}}).observe($('paper'));
+new ResizeObserver(()=>{if(cur&&Math.round($('paper').clientWidth)!==width){clearTimeout(draw.t);draw.t=setTimeout(()=>{const s=sel,p=leaves(),n=anchor&&Math.abs(scrollY-anchor.y)<2?anchor.n:scrollY>4&&p.l[p.a]&&bars.find(b=>b.sys===p.l[p.a].s)?.n; // another width: the same bar stays at the top
+    draw().then(()=>{sel=s;marks();const b=n&&bars.find(b=>b.n===n);if(b){scrollTo({top:$('paper').offsetTop+b.sys.y0-headH()-40});anchor={n,y:scrollY};leaf()}}).catch(bad)},200)}}).observe($('paper'));
 ['play','pause','seeked'].forEach(k=>au.addEventListener(k,()=>cur&&bars.length&&window.recNote?.({take:cur.id,at:+au.currentTime.toFixed(2),playing:!au.paused,bars:sel?[bars[sel[0]].n,bars[sel[1]].n]:[barAt(Q(au.currentTime)).n]}))); // what you were hearing or pointing at while you talked
 async function poll(){try{const s=await(await fetch('/state')).json();$('board').hidden=!s.board;if(cur?.pick)window.picker?.news(s.picks);const ids=s.takes.map(t=>t.id).join();
   if(ids!==takes.map(t=>t.id).join()){const had=takes.length;takes=s.takes;$('takes').hidden=takes.length<2;$('takes').replaceChildren(...takes.map(t=>new Option(name(t),t.id)));if(cur)$('takes').value=cur.id;

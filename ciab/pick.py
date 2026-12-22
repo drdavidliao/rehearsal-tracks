@@ -4,12 +4,14 @@ A take that has take.json "pick" (show.py --pick=FILE) can be picked into. FILE 
     {"targets": {"I": ["P1", 1], "II": ["P2", 1], "R": ["P3", 1], "L": ["P3", 2]},     part id and staff of each arrangement staff
      "tune": "V", "published": ["V", "B", "OP"], "pianos": ["OP", "DP", "P3"],         words come from the tune; what counts as printed music
      "names": {"V": "Original voice", ...}, "stems": {"V": "Tune", ...},               what a part is called on the page; its stem in the take
+     "palette": "CH",                                                                  (if there is one) a staff of held chords: one note at a time goes to a voice, on ooh or aah
      "groups": [["V", "THE SONG", "as published"], ...]}                               a heading over the first staff of each group
 Everything is kept in HEARD_FOLDER/../picks/: picks.json (notes and history), arrangement.musicxml (the arrangement staves alone).
 
 Time is in ticks, 24 a quarter, from bar 1. A staff's music is a list of events {q, d, v: voice 0 or 1, n: notes, ts/tb: tied from / to the next}
 and gaps are rests. A note is [step 0-6, alter, octave] or that plus the three it was picked with, when it has been moved.
-Words are not kept: they are the tune's (or the picked staff's own) at that moment.
+Words are not kept: they are the tune's (or the picked staff's own) at that moment. A note from the held chords has o: 'ooh' or 'aah' instead, sung on
+through every such note that touches it, until a rest, the same pitch again, or nw (starts afresh).
 """
 import copy, json, os, re, threading, time
 import xml.etree.ElementTree as ET
@@ -26,12 +28,11 @@ class No(Exception):
 
 
 def cutup(d, q=0):
-    """a length as printable ones, longest first, each starting where it may"""
+    """a length as printable ones, each beat easy to see: to the next beat first, then as long as may start there"""
     out = []
     while d > 0:
-        for t, *_ in TYPES:
-            if t <= d and (t < 24 or q % 24 == 0) and (t not in (96, 72) or q % 96 == 0) and (t != 48 or q % 48 == 0) and (t < 18 or q % 12 == 0): break
-        else: raise ValueError(f'length {d} at {q}')
+        room = min(d, 96 - q % 96); b = q % 96; t = min(room, 6 if q % 12 else 12) if q % 24 else next(t for t, *_ in TYPES if t <= room and (t != 96 or b == 0) and (t != 72 or b in (0, 24)) and (t != 36 or b % 48 == 0))
+        if t not in (6, 12) and t not in [x[0] for x in TYPES]: raise ValueError(f'length {d} at {q}')
         out.append(t); d -= t; q += t
     return out
 
@@ -74,7 +75,7 @@ class Study:
                                 if 'start' in ty: x['tb'] = 1
                                 for sl in e.iter('slur'): x['s' + sl.get('type')[2]] = 1                                  # sa: starts, so: stops
                                 if octs[s]: x['oc'] = 1
-                                if two > 1 and clef[s] != 'GF'[s]: x['cl'] = clef[s]
+                                if two > 1 and clef[s] != 'GF'[s] and pid != conf.get('palette'): x['cl'] = clef[s]
                                 if e.find('.//tremolo') is not None: x['tr'] = int(e.findtext('.//tremolo')); x['wd'] = ids.get('wedge')
                                 evs[s].append(x)
                         l = e.find('lyric')
@@ -86,12 +87,13 @@ class Study:
                 vs = sorted({(x['q'] // 96, x['_v']) for x in evs[s]}); rank = {}
                 for b, v in vs: rank[b, v] = sum(1 for bb, _ in rank if bb == b)
                 for x in evs[s]: x['v'] = min(1, rank[x['q'] // 96, x.pop('_v')])
-                evs[s].sort(key=lambda x: (x['q'], x['v'])); self.staves.append({'part': pid, 'staff': s + 1, 'two': two, 'name': conf['names'].get(pid, full[pid]), 'ev': evs[s], 'rests': rests[s], 'to': self.of.get((pid, s + 1))})
+                evs[s].sort(key=lambda x: (x['q'], x['v'])); self.staves.append({'part': pid, 'staff': s + 1, 'two': two, 'name': conf['names'].get(pid, full[pid]), 'ev': evs[s], 'rests': rests[s], 'to': self.of.get((pid, s + 1)), 'low': {'G': 30, 'F': 18}[(clef[s] or 'G')[0]] + 7 * int((clef[s] or 'G')[1:] or 0)})        # low: the bottom line, in steps from C0
             self.words[pid] = words
         for p in self.root.iter('score-part'):                                                       # the names on the page, numbered from the top
             nm = conf['names'].get(p.get('id'))
             if nm: p.find('part-name').text = nm; a = p.find('part-abbreviation'); (a if a is not None else ET.SubElement(p, 'part-abbreviation')).text = nm
         self.tune = next(i for i, s in enumerate(self.staves) if s['part'] == conf['tune']); self.end = self.bars[-1][2]; self.at = {t: i for i, s in enumerate(self.staves) if (t := s['to'])}
+        self.chords = sorted((e['q'], e['q'] + e['d'], i, e) for i, s in enumerate(self.staves) if s['part'] == conf.get('palette') for e in s['ev']); self.changes = {q for q, _, _, e in self.chords if not e.get('ts')}
         self.there = {x: {(q, midi(n)) for s in self.staves if s['part'] in conf['published'] and (s['part'] in conf['pianos']) == x for e in s['ev'] for n in e['n'] for q in range(e['q'], e['q'] + e['d'])} for x in (True, False)}
         tl = sorted(self.words[conf['tune']].items()); self.inforce = lambda q: next((w for a, w in reversed(tl) if a <= q), None)
 
@@ -114,6 +116,23 @@ class Study:
         return next([s, prefer, oo] for s in range(7) for oo in (o - 1, o, o + 1) if midi([s, prefer, oo]) == m)
 
 
+def clip(evs, a, b):
+    """oohs cut where a-b begins and ends (the rest of each stays, untied there); what lies in a-b, what lies outside"""
+    inn, out = [], []
+    for e in evs:
+        if not e.get('o'): (inn if a <= e['q'] < b else out).append(e); continue
+        at = sorted({e['q'], e['q'] + e['d']} | {q for q in (a, b) if e['q'] < q < e['q'] + e['d']})
+        for i, (x, y) in enumerate(zip(at, at[1:])):
+            ps = cutup(y - x, x); q = x
+            for j, d in enumerate(ps):
+                p = {**copy.deepcopy(e), 'q': q, 'd': d}; [p.pop(k, None) for k in ('ts', 'tb')]
+                if (j or (e.get('ts') if not i else 1)) and q not in (a, b): p['ts'] = 1
+                if (j + 1 < len(ps) or (e.get('tb') if i + 2 == len(at) else 1)) and q + d not in (a, b): p['tb'] = 1
+                if (i or j): p.pop('nw', None)
+                (inn if a <= q < b else out).append(p); q += d
+    return inn, out
+
+
 def together(evs, a, b):
     """the events that start in a-b, with the rest of any tie at the edges"""
     got = [e for e in evs if a <= e['q'] < b]; ids = {id(e) for e in got}
@@ -132,6 +151,13 @@ class Picks:
     def __init__(self, folder, study):
         self.dir = folder; self.study = study; self.lock = threading.RLock(); os.makedirs(folder, exist_ok=True); self.file = os.path.join(folder, 'picks.json'); self.st = {'version': 0, 'targets': {t: {'ev': [], 'sp': []} for t in study.at}, 'keep': [], 'hist': [], 'redo': []}
         if os.path.exists(self.file): self.st = json.load(open(self.file))
+        now = [[s['part'], s['staff']] for s in study.staves]; was = self.st.get('staves', now)
+        if was != now:                                                                                # a staff was added or moved: the stretches still name the staff they came from
+            to = {i: now.index(x) if x in now else None for i, x in enumerate(was)}
+            for l in [T['sp'] for T in self.st['targets'].values()] + [v['sp'] for g in self.st['keep'] for x in g['slots'].values() for v in x.values()] + [x[k] for h in self.st['hist'] + self.st['redo'] for x in h['diff'].values() for k in ('sp0', 'sp1')]:
+                for s in l:
+                    if s['st'] is not None: s['st'] = to.get(s['st']); s['k'] = 'copy' if s['st'] is None else s['k']
+        self.st['staves'] = now
         self.write()
 
     # --- the notes
@@ -140,7 +166,7 @@ class Picks:
 
     def put(self, t, a, b, evs, sp):
         """evs replace what t has from a to b; returns how many held notes were cut short"""
-        T = self.st['targets'][t]; keep = []; cut = 0; old = T['ev']; gone = {id(e) for e in old if a <= e['q'] < b}; more = True
+        T = self.st['targets'][t]; keep = []; cut = 0; inn, out_ = clip(T['ev'], a, b); old = sorted(inn + out_, key=lambda e: (e['q'], e['v'])); evs = clip(evs, a, b)[0] if any(e.get('o') for e in evs) else evs; gone = {id(e) for e in old if a <= e['q'] < b}; more = True
         while more:                                                                                 # a tie whose beginning goes takes its end along
             more = False
             for e in old:
@@ -153,14 +179,41 @@ class Picks:
                 for i, d in enumerate(ps): x = {**copy.deepcopy(e), 'q': q, 'd': d}; x.pop('tb', None); x.update({'tb': 1} if i + 1 < len(ps) else {}); x.update({'ts': 1} if i else {}); keep.append(x); q += d
             elif e.get('tb') and any(id(x) in gone and x.get('ts') and x['v'] == e['v'] and x['q'] == e['q'] + e['d'] for x in old): x = copy.deepcopy(e); x.pop('tb'); keep.append(x); cut += 1
             else: keep.append(e)
+        new = []
+        for e in evs:                                                                                # held on past b, into something that is there: it ends where that begins
+            z = min((x['q'] for x in keep if x['v'] == e['v'] and e['q'] < x['q'] < e['q'] + e['d']), default=None)
+            if z is None: new.append(e); continue
+            ps = cutup(z - e['q'], e['q']); q = e['q']
+            for i, d in enumerate(ps): x = {**copy.deepcopy(e), 'q': q, 'd': d}; x.pop('tb', None); x.update({'tb': 1} if i + 1 < len(ps) else {}); x.update({'ts': 1} if i or e.get('ts') else {}); new.append(x); q += d
+        evs = new
         T['ev'] = sorted(keep + [{k: v for k, v in copy.deepcopy(e).items() if k != 'ids'} for e in evs], key=lambda e: (e['q'], e['v'])); out = []
         for s in T['sp']:
             if s['a'] < a: out.append({**s, 'b': min(s['b'], a)})
             if s['b'] > b: out.append({**s, 'a': max(s['a'], b)})
-        T['sp'] = sorted(out + sp, key=lambda s: s['a']); return cut
+        T['sp'] = sorted(out + sp, key=lambda s: s['a'])
+        for q in (a, b):                                                                            # an ooh that meets its own pitch there is one note
+            x = next((e for e in T['ev'] if e.get('o') and e['q'] + e['d'] == q), None); y = next((e for e in T['ev'] if e.get('o') and e['q'] == q), None)
+            if x and y and x['n'] == y['n'] and x['o'] == y['o'] and not y.get('nw'): x['tb'] = y['ts'] = 1
+        return cut
+
+    def tidy(self, t):
+        """a held ooh in as few notes as can be, within one chord and one stretch"""
+        T = self.st['targets'][t]; edge = self.study.changes | {s['a'] for s in T['sp']}; out = []
+        for e in T['ev']:
+            p = next((x for x in reversed(out) if x['v'] == e['v']), None)
+            if e.get('o') and e.get('ts') and p and p.get('o') and p.get('tb') and p['n'] == e['n'] and p['q'] + p['d'] == e['q'] and e['q'] not in edge: p['d'] += e['d']; p.pop('tb'); p.update({'tb': 1} if e.get('tb') else {})
+            else: out.append(dict(e) if e.get('o') else e)
+        T['ev'] = [p for e in out for p in (self.pieces(e) if e.get('o') else [e])]
+
+    @staticmethod
+    def pieces(e):
+        ps = cutup(e['d'], e['q']); q = e['q']; out = []
+        for i, d in enumerate(ps):
+            x = {**copy.deepcopy(e), 'q': q, 'd': d}; [x.pop(k, None) for k in ('ts', 'tb')]; x.update({'ts': 1} if i or e.get('ts') else {}); x.update({'tb': 1} if i + 1 < len(ps) or e.get('tb') else {}); i and x.pop('nw', None); out.append(x); q += d
+        return out
 
     def slice(self, t, a, b):
-        T = self.st['targets'][t]; return {'ev': copy.deepcopy([e for e in T['ev'] if a <= e['q'] < b]), 'sp': [{**s, 'a': max(a, s['a']), 'b': min(b, s['b'])} for s in T['sp'] if s['a'] < b and s['b'] > a]}
+        T = self.st['targets'][t]; return {'ev': copy.deepcopy(clip(T['ev'], a, b)[0]), 'sp': [{**s, 'a': max(a, s['a']), 'b': min(b, s['b'])} for s in T['sp'] if s['a'] < b and s['b'] > a]}
 
     # --- changes. Each: do(self, d) -> (label, message)
     def change(self, d):
@@ -171,7 +224,7 @@ class Picks:
             else:
                 was = {t: ({key_of(e) for e in T['ev']}, copy.deepcopy(T['sp'])) for t, T in self.st['targets'].items()}; safe = copy.deepcopy(self.st['targets'])
                 if d.get('instead') and self.st['hist'] and self.st['hist'][-1]['id'] == d['instead']: self.back('undo'); self.st['redo'].pop(); was = {t: ({key_of(e) for e in T['ev']}, copy.deepcopy(T['sp'])) for t, T in self.st['targets'].items()}
-                try: label, msg = {'pick': self.pick, 'erase': self.erase, 'move': self.move, 'copy': self.copy, 'keep': self.keep, 'use': self.use, 'restore': self.restore}[op](d)
+                try: label, msg = {'pick': self.pick, 'ooh': self.ooh, 'vowel': self.vowel, 'fresh': self.fresh, 'erase': self.erase, 'move': self.move, 'copy': self.copy, 'keep': self.keep, 'use': self.use, 'restore': self.restore}[op](d); [self.tidy(t) for t in self.st['targets']]
                 except No:
                     if d.get('instead'): self.st['targets'] = safe; self.save()
                     raise
@@ -216,6 +269,57 @@ class Picks:
             over += sum(any(moved(n) for n in e['n']) for e in self.st['targets'][t]['ev'] if a <= e['q'] < b); src = S.staves[j]['to']; inherit = src and [{**x, 'a': max(a, x['a']), 'b': min(b, x['b'])} for x in self.st['targets'][src]['sp'] if x['a'] < b and x['b'] > a]
             cut += self.put(t, a, b, got[t], inherit or [{'a': a, 'b': b, 'st': j, 'k': 'pick'}])
         w = S.say(a, b); return f'{self.called(to)}, {w}', f"{self.called(to)}: {w} from {s['name']}." + (f' {over} moved note{"s were" if over > 1 else " was"} replaced; Undo brings {"them" if over > 1 else "it"} back.' if over else '') + (' A held note before it now ends there.' if cut else '')
+
+    def ooh(self, d):
+        """one note of the held chords, m, for a voice from a to b. Not over: only where the voice is empty or on an ooh already. toggle: the same note again takes it off"""
+        S = self.study; i, a, b, m, to = d['staff'], d['a'], d['b'], d['m'], d['to']; s = S.staves[i]
+        if s['part'] != S.conf.get('palette') or not set(to) <= {'I', 'II'}: raise No('One note of a chord goes to Part I or Part II.')
+        n = next((n for q, z, j, e in S.chords if j == i and q <= a < z for n in e['n'] if midi(n) == m), None)
+        if not n or any(a < q < b for q in S.changes): raise No('That note is not in the chord for all of those beats.')
+        w = S.say(a, b); mine = lambda t: [e for e in clip(self.st['targets'][t]['ev'], a, b)[0] if e.get('o')]
+        if d.get('toggle') and all(mine(t) and all(midi(e['n'][0]) == m and not moved(e['n'][0]) for e in mine(t)) for t in to):
+            for t in to:
+                for e in mine(t): self.put(t, e['q'], e['q'] + e['d'], [], [])
+            return f'took {LET[n[0]]} off {self.called(to)}, {w}', f'{self.called(to)}, {w}: taken off again.'
+        full = []; some = []
+        for t in to:
+            busy = sorted((max(a, e['q']), min(b, e['q'] + e['d'])) for e in self.st['targets'][t]['ev'] if not e.get('o') and e['q'] < b and e['q'] + e['d'] > a) if not d.get('over') else []; q = a; free = []
+            for x, y in busy + [(b, b)]:
+                if x > q: free.append((q, x))
+                q = max(q, y)
+            if not free: full.append(t); continue
+            if busy: some.append(t)
+            for x, y in free:
+                near = next((e['o'] for e in self.st['targets'][t]['ev'] if e.get('o') and e['q'] + e['d'] == x), None)
+                self.put(t, x, y, self.pieces({'q': x, 'd': y - x, 'v': 0, 'n': [list(n)], 'o': near or ('aah' if d.get('word') == 'aah' else 'ooh')}), [{'a': x, 'b': y, 'st': i, 'k': 'ooh', 'm': m}])
+        if len(full) == len(to): raise No(f'{self.called(to)} {"have" if len(to) > 1 else "has"} words in all of {w}. Drag along the note to put it there instead.')
+        name = LET[n[0]] + {-1: '♭', 1: '♯'}.get(n[1], '') + str(n[2]); return f'{name} to {self.called(to)}, {w}', f"{name} to {self.called([t for t in to if t not in full])}, {w}." + (f' {self.called(some + full)} keep{"" if len(some + full) > 1 else "s"} the words there; drag along the note to replace them.' if some or full else '')
+
+    def line(self, t, a, b):
+        """the oohs that touch each other, from the ones in a-b outwards"""
+        ev = [e for e in self.st['targets'][t]['ev'] if e.get('o')]; got = [e for e in ev if e['q'] < b and e['q'] + e['d'] > a]; more = got[:]
+        while more:
+            e = more.pop(); near = [x for x in ev if not any(x is g for g in got) and (x['q'] + x['d'] == e['q'] or x['q'] == e['q'] + e['d'])]; got += near; more += near
+        return got
+
+    def vowel(self, d):
+        ls = {t: self.line(t, d['a'], d['b']) for t in d['to']}; w = 'aah' if d.get('word') == 'aah' else 'ooh'; every = [e for l in ls.values() for e in l]
+        if not every: raise No('There is no ooh there any more.')
+        for t, l in ls.items(): ids = {id(e) for e in l}; self.st['targets'][t]['ev'] = [{**e, 'o': w} if id(e) in ids else e for e in self.st['targets'][t]['ev']]
+        x = self.study.say(min(e['q'] for e in every), max(e['q'] + e['d'] for e in every)); return f'{w}, {self.called(d["to"])}, {x}', f'{self.called(d["to"])}, {x}: on “{w}”.'
+
+    def fresh(self, d):
+        """the ooh in a-b sung as a new one, or joined to the one before again"""
+        done = 0
+        for t in d['to']:
+            ev = [dict(e) for e in self.st['targets'][t]['ev']]; self.st['targets'][t]['ev'] = ev; e = next((e for e in ev if e.get('o') and d['a'] <= e['q'] < d['b']), None); p = e and next((x for x in ev if x.get('o') and x['q'] + x['d'] == e['q']), None)
+            if not p: continue
+            done = 1
+            if e.pop('nw', None):
+                if p['n'] == e['n'] and p['o'] == e['o']: p['tb'] = e['ts'] = 1
+            else: e['nw'] = 1; e.pop('ts', None); p.pop('tb', None); done = 2
+        if not done: raise No('Nothing is held into that note: it starts afresh already.')
+        w = self.study.say(d['a'], d['b']); return f'{"new" if done == 2 else "joined"} ooh, {self.called(d["to"])}, {w}', f'{self.called(d["to"])}, {w}: ' + ('starts afresh.' if done == 2 else 'goes on from the note before.')
 
     @staticmethod
     def within(evs, a, b):
@@ -280,11 +384,11 @@ class Picks:
         if not by: raise No('That is where they are already.')
         if b + by > S.end: raise No(f'That would run past the last bar, {S.bars[-1][0]}.')
         if not any(self.st['targets'][t]['sp'] and self.slice(t, a, b)['sp'] for t in to): raise No(f'{self.called(to)} is still empty in {S.say(a, b)}.')
-        rhythm = lambda x, y: [e['q'] - x for e in S.staves[S.tune]['ev'] if x <= e['q'] < y and not e.get('ts')]; skip = [x for x in S.bars if a <= x[1] < b and rhythm(x[1], x[2]) != rhythm(x[1] + by, x[2] + by)] if to[0] not in 'RL' or len(to) > 2 else []
+        rhythm = lambda x, y: [e['q'] - x for e in S.staves[S.tune]['ev'] if x <= e['q'] < y and not e.get('ts')]; skip = [x for x in S.bars if a <= x[1] < b and rhythm(x[1], x[2]) != rhythm(x[1] + by, x[2] + by) and any(s['k'] != 'rest' and s['a'] < x[2] and s['b'] > x[1] and any(not e.get('o') and s['a'] <= e['q'] < s['b'] for e in self.st['targets'][t]['ev']) for t in to if t in ('I', 'II') for s in self.st['targets'][t]['sp'])] if to[0] not in 'RL' or len(to) > 2 else []
         plan = []
         for t in to:
             for sp in self.slice(t, a, b)['sp']:
-                evs = [e for e in self.st['targets'][t]['ev'] if sp['a'] <= e['q'] < sp['b']]; src = [] if sp['st'] is None else self.within(self.source(sp['st']), sp['a'] + by, sp['b'] + by); new = []; kind = sp['k']
+                evs = clip(self.st['targets'][t]['ev'], sp['a'], sp['b'])[0]; src = [] if sp['st'] is None else self.within(self.source(sp['st']), sp['a'] + by, sp['b'] + by); new = []; kind = sp['k']
                 if sp['k'] == 'pick' and [(e['q'] + by, e['d'], e['v'], len(e['n'])) for e in evs] == [(e['q'], e['d'], e['v'], len(e['n'])) for e in src]:          # the same choice made there: that staff's notes, with the same moves
                     for e, x in zip(evs, src):
                         x = {k: v for k, v in x.items() if k != 'ids'}
@@ -305,7 +409,7 @@ class Picks:
     def join(self, t):
         T = self.st['targets'][t]; out = []
         for s in T['sp']:
-            if out and out[-1]['b'] == s['a'] and (out[-1]['st'], out[-1]['k']) == (s['st'], s['k']): out[-1]['b'] = s['b']
+            if out and out[-1]['b'] == s['a'] and [out[-1].get(k) for k in ('st', 'k', 'm')] == [s.get(k) for k in ('st', 'k', 'm')] and not (s['k'] == 'ooh' and s['a'] in self.study.changes): out[-1]['b'] = s['b']
             else: out.append(dict(s))
         T['sp'] = out
         for e in T['ev']:                                                                              # ties whose other end is not there
@@ -330,7 +434,7 @@ class Picks:
 
     def versions(self, to, a, b):
         """what stood in a-b before, newest first, each once"""
-        cur = copy.deepcopy(self.st['targets']); view = lambda T: {t: {'ev': [e for e in T[t]['ev'] if a <= e['q'] < b], 'sp': [{**s, 'a': max(a, s['a']), 'b': min(b, s['b'])} for s in T[t]['sp'] if s['a'] < b and s['b'] > a]} for t in to}
+        cur = copy.deepcopy(self.st['targets']); view = lambda T: {t: {'ev': clip(T[t]['ev'], a, b)[0], 'sp': [{**s, 'a': max(a, s['a']), 'b': min(b, s['b'])} for s in T[t]['sp'] if s['a'] < b and s['b'] > a]} for t in to}
         sig = lambda v: json.dumps({t: [(e['q'], e['d'], [n[:3] for n in e['n']]) for e in x['ev']] for t, x in v.items()}); seen = {sig(view(cur))}; out = []
         for h in reversed(self.st['hist']):
             self.apply(cur, h, 0); v = view(cur)
@@ -346,13 +450,16 @@ class Picks:
     # --- words, sound
     def dress(self, t):
         """[(event, [text, syllabic] or None, the part whose word it is)] for a singing staff; a note joined to the one before with no word of its own goes on with its vowel"""
-        S = self.study; T = self.st['targets'][t]; out = []; end = None
+        S = self.study; T = self.st['targets'][t]; out = []; end = None; last = None
         for e in T['ev']:
+            if e.get('o') and not e.get('ts'):                                                        # an ooh: its word once, then on through the notes that touch it
+                go = last and end == e['q'] and last.get('o') == e['o'] and not e.get('nw') and midi(last['n'][0]) != midi(e['n'][0]); out.append((e, None if go else [e['o'], 'single'], None if go else e['o'])); end = e['q'] + e['d']; last = e; continue
+            joined = end == e['q'] and not (last and last.get('o')); last = e if not e.get('ts') or not last else last
             if e.get('ts') or (out and e['q'] == out[-1][0]['q']): out.append((e, None, None)); end = e['q'] + e['d']; continue
             sp = next((s for s in T['sp'] if s['a'] <= e['q'] < s['b']), None); own = S.staves[sp['st']]['part'] if sp and sp['st'] is not None and sp['k'] == 'pick' else None; w = p = None
             for p in (own, S.conf['tune']):
                 if p and S.words.get(p) and e['q'] in S.words[p]: w = S.words[p][e['q']]; break
-            if w is None and end != e['q']: w = S.inforce(e['q']); p = 'in force'
+            if w is None and not joined: w = S.inforce(e['q']); p = 'in force'
             out.append((e, w, p if w else None)); end = e['q'] + e['d']
         return out
 
@@ -396,9 +503,9 @@ class Picks:
                         [el(marks, 'slur', type=y, number=1) for f, y in (('so', 'stop'), ('sa', 'start')) if (id(x), f) in self.sl]
                         if x.get('tr'): el(el(marks, 'ornaments'), 'tremolo', str(x['tr']), type='single')
                     if len(marks): o.append(marks)
-                    if not k and word.get(id(x)): l = el(o, 'lyric', number=1); el(l, 'syllabic', word[id(x)][1]); el(l, 'text', word[id(x)][0])
+                    if not k and word.get(id(x)): l = el(o, 'lyric', number=1); el(l, 'syllabic', word[id(x)][1]); el(l, 'text', word[id(x)][0]); x.get('o') and self.holds(t, x) and el(l, 'extend')
                     out.append(o)
-                table.append({'q': x['q'], 'd': x['d'], 'v': x['v'], 'ids': ids, 'n': once(x['n']), **({'ts': 1} if x.get('ts') else {}), **({'tb': 1} if x.get('tb') else {})}); q = x['q'] + x['d']; out[-len(ids)].set('_e', f"{x['q']} {x['d']}")
+                table.append({'q': x['q'], 'd': x['d'], 'v': x['v'], 'ids': ids, 'n': once(x['n']), **({'ts': 1} if x.get('ts') else {}), **({'tb': 1} if x.get('tb') else {}), **({'o': x['o'], 'nw': x.get('nw', 0)} if x.get('o') else {})}); q = x['q'] + x['d']; out[-len(ids)].set('_e', f"{x['q']} {x['d']}")
             if q < e and not v:
                 for d in self.rests(q - s, e - s): rest(q, d); q += d
             elif q < e: f = ET.Element('forward'); el(f, 'duration', str(e - q)); el(f, 'voice', str(voice + 1)); staff and el(f, 'staff', str(staff)); out.append(f)
@@ -428,8 +535,15 @@ class Picks:
                 if d < 12:
                     l, r = i > 0 and g[i - 1][2] < 12 and g[i - 1][1] // 24 == q // 24, i + 1 < len(g) and g[i + 1][2] < 12 and g[i + 1][1] // 24 == q // 24; b = ET.Element('beam', number='2'); b.text = 'continue' if l and r else 'end' if l else 'begin' if r else 'backward hook' if i else 'forward hook'; o.insert(at + 1, b)
 
+    def holds(self, t, x): return bool(x.get('tb')) or any(id(e) == id(x) for e in self.runs.get(t, ()))
+
     def slurs(self, t):
-        evs = [e for e in self.st['targets'][t]['ev'] if not e['v']]
+        evs = [e for e in self.st['targets'][t]['ev'] if not e['v']]; run = []
+        for e, w, _ in self.dress(t) + [({}, 1, 0)]:                                                  # one slur over an ooh of several pitches
+            if w or not e.get('o'):
+                if len({midi(x['n'][0]) for x in run}) > 1: self.sl |= {(id(run[0]), 'sa'), (id(run[-1]), 'so')}; self.runs.setdefault(t, []).append(run[0])
+                run = []
+            if e.get('o'): run.append(e)
         for i, e in enumerate(evs):
             if e.get('sa'):
                 q = e['q'] + e['d']
@@ -439,7 +553,7 @@ class Picks:
                     q += x['d']
 
     def write(self):
-        S = self.study; self.tables = {}; self.sl = set(); root = S.root
+        S = self.study; self.tables = {}; self.sl = set(); self.runs = {}; root = S.root
         for pid in {p for p, _ in S.conf['targets'].values()}:
             p = S.parts[pid]; ts = sorted((s, t) for t, (q, s) in S.conf['targets'].items() if q == pid); [self.slurs(t) for _, t in ts]; dressed = {t: self.dress(t) if t in ('I', 'II') else [] for _, t in ts}; oc = {}; cl = {}
             for i, m in enumerate(p.findall('measure')):
@@ -501,8 +615,8 @@ class Picks:
         """what the page needs: every staff's events by the names they are drawn with, the stretches, what is still open"""
         S = self.study; staves = []
         for i, s in enumerate(S.staves):
-            ev = self.tables[s['to']] if s['to'] else sorted(s['ev'] + s['rests'], key=lambda e: e['q']); draft = s['part'] not in S.conf['published']
-            staves.append({'name': s['name'], 'part': s['part'], 'to': s['to'], 'piano': s['part'] in S.conf['pianos'], 'source': not draft, 'ev': [[e['q'], e['d'], e.get('v', 0), [[i, midi(n), n[0] + 7 * n[2], n[1], (midi(n) - midi(n[3:6]) if moved(n) else 0) if len(n) > 3 else 0, int(draft and S.is_new(e['q'], midi(n), s['part'] in S.conf['pianos']))] for i, n in zip(e['ids'], e['n'])] if 'n' in e else e['id'], (1 if e.get('ts') else 0) + (2 if e.get('tb') else 0)] for e in ev]})
+            ev = self.tables[s['to']] if s['to'] else sorted(s['ev'] + s['rests'], key=lambda e: e['q']); draft = s['part'] not in S.conf['published'] and s['part'] != S.conf.get('palette')
+            staves.append({'name': s['name'], 'part': s['part'], 'to': s['to'], 'piano': s['part'] in S.conf['pianos'], 'source': s['part'] in S.conf['published'], 'palette': s['part'] == S.conf.get('palette'), 'low': s['low'], 'ev': [[e['q'], e['d'], e.get('v', 0), [[i, midi(n), n[0] + 7 * n[2], n[1], (midi(n) - midi(n[3:6]) if moved(n) else 0) if len(n) > 3 else 0, int(draft and S.is_new(e['q'], midi(n), s['part'] in S.conf['pianos']))] for i, n in zip(e['ids'], e['n'])] if 'n' in e else e['id'], (1 if e.get('ts') else 0) + (2 if e.get('tb') else 0), *([e['o'], e['nw']] if e.get('o') else [])] for e in ev]})
         spans = []
         for t, T in self.st['targets'].items():
             for s in T['sp']:

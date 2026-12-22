@@ -15,6 +15,22 @@
 - Playing on: after a change, playback stays where it was.
 - Tested with fresh readers given only a screenshot, once with its words replaced by letters they could not read: both got the three groups, the colors and "4 → 9". The rest is what the picture legend is for; it has not been put to a fresh reader yet.
 
+## The held chords
+One more draft, a grand staff of every note of the current chord (G2 to B4), held until the chord changes (`chord_staff.py`, from the chord symbols). Its treble clef is the drop-octave one of the singers' parts, so a note stands at the same height in both.
+- It is muted; "Everything" or its own headphones turn it on. It has no "missing from the source" color: it is a palette, not a proposal. A note picked from it gets the usual color in the part.
+- With a singer's part pressed, pointing at a note rings it for the whole chord, shows a faint copy on the part's staff, and names it with its interval to the tune and the other part.
+- A click gives the part that note on "ooh" for as long as the chord lasts, and plays it at once in piano sound, from the note before, with the tune and the other part. Only that note of the block is striped.
+- A click fills only beats that are empty or on an ooh, and says so. Dragging along the note takes just those beats and replaces words.
+- Next chord, another pitch: the same ooh goes on, slurred. The same pitch: tied. After a rest: a new ooh. "New ooh" makes the note start afresh. The ooh/aah switch changes the line of oohs it is in, up to the next rests.
+- Up and down arrows step the last pick through the chord. Another click on the chord replaces it, the same note again takes it off. White grips trim it. Erase leaves the rest of a held ooh.
+- Piano pressed: a click takes the whole block.
+- The score needs about 3 s to be drawn again, so a picked note is drawn over the old picture at once and the next click need not wait.
+- An ooh is sung as a breath of its own: run together with words, DECtalk refused some phrases, and one on the same pitch had no audible start.
+- `picks.json` keeps the list of staves, so a staff added later does not shift what earlier picks point at.
+
+## The controls
+A column at the left, so the music has the whole height; ‹ folds it to Play, the pressed tool and Undo. The hint has a fixed height, so no button moves while you work. Under 700 pixels of window width the controls go on top.
+
 The page shows, line by line, the original staves, the draft staves, and the arrangement staves (Part I, Part II, Piano), which start empty.
 You fill the arrangement by picking stretches of the staves above it, then move single notes. Version 2 answers a fresh reader's critique (end of file).
 

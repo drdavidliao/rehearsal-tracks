@@ -28,7 +28,7 @@ def notes(pid):
 bad = 0; N = {p: notes(p) for p in conf['names']}
 for s, x in zip(S.staves, view['staves']):
     piano = s['part'] in conf['pianos']; src = [n for p in conf['published'] if (p in conf['pianos']) == piano for n in N[p]]
-    if s['part'] in conf['published']: want = set()
+    if s['part'] in [*conf['published'], conf.get('palette')]: want = set()
     else: want = {(q, m) for q, d, m, st in N[s['part']] if st == s['staff'] and not any(a <= q < a + l and k == m for a, l, k, _ in src)}
     got = {(e[0], n[1]) for e in x['ev'] if isinstance(e[3], list) for n in e[3] if n[5]}; bad += len(got ^ want)
     print(f"{s['name']:24} staff {s['staff']}: {len(got)} marked, {len(want)} expected", 'DIFFER ' + str(sorted(got ^ want)[:5]) if got ^ want else '')
