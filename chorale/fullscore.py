@@ -27,11 +27,15 @@ top part). KIND:
     dyn:above mp | words-i:below cresc.   any KIND with `:above` / `:below`: that placement, as printed
     tempo Gently q=66                   tempo words with an optional metronome mark (q, h, e, q. as the beat)
     chord Bb/D                          a chord symbol
+    chord Csus frame=x35563@3 barre=5-1 the same with its guitar diagram: a fret per string, low E first (x muted, 0
+                                        open), `@3` where the page prints "3fr", the arc's strings (6 = low E) -> <frame>
     rehearsal 13                        a rehearsal mark (boxed); `rehearsal 13 circle` circled
     dashes start | dashes stop          the dashed line after a word ("rit. - - -"), from AT to AT
     segno | coda | fine | tocoda        the signs and their words
     segno play | coda play | tocoda play 2nd time to Coda | dalsegno D. S. al Coda   the same with the <sound> a player
-                                        follows the jump by (dalsegno: bold words + <sound dalsegno>)
+                                        follows the jump by (dalsegno: bold words + <sound dalsegno>). Leave out a coda
+                                        sign printed beside "To Coda": with one there, in the same mark or its own,
+                                        MuseScore 3 misses the jump (tested; MuseScore 4.7.4 imports no jumps at all)
     fine play Fine | dacapo D.C. al Fine    bold words with the <sound> a player follows; `dacapo` with no words is the
                                         <sound> alone (it belongs in the last bar, the words may stand a bar earlier)
     repeat start | repeat end           repeat barlines (AT is ignored: start at the bar's left, end at its right)
@@ -53,6 +57,8 @@ playback after a bar: `@dir 0 0 * tempo Pop Rock (♩ = ca. 160) | q=160`. The w
 Chord symbols are written as printed: root, then the rest of the symbol exactly as it stands ("m7(b5)", "6/9",
 "maj9", "7sus4", "°7", "N.C."), then "/bass". The MusicXML kind is the nearest standard one; the printed text is kept.
 
+`@beam-halves` joins four eighths that fill half a 4/4 bar under one beam, where the page prints them so (default: a
+beam a beat).
 `@pickup 3/2` makes the first bar, bar 0, a pickup of that many quarters (printed bar numbers are kept).
 `@divide 16 5/2 light-light` prints bar 16 as two measures with that barline between them, 5/2 quarters in (a verse's
 pickup after the refrain's double bar): the bar is typed whole, the file gets measure 16 and measure X16, both implicit.
@@ -150,7 +156,7 @@ def key_alters(fifths):
 
 def parse(path):
     head = {'credits': [], 'keys': {}, 'meters': {}, 'parts': [], 'dirs': [], 'pickup': None, 'page_credits': [],
-            'lyrics_above': [], 'meter_sym': {}, 'divide': {}}
+            'lyrics_above': [], 'meter_sym': {}, 'divide': {}, 'beam_halves': False}
     body = []
     for line in open(path, encoding='utf-8'):
         s = line.strip()
@@ -160,6 +166,7 @@ def parse(path):
         k, rest = w[0], (w[1] if len(w) > 1 else '')
         if k in TAGS: head['credits'].append((k, rest))
         elif k == 'key': b, f = rest.split(); head['keys'][int(b)] = int(f)
+        elif k == 'beam-halves': head['beam_halves'] = True
         elif k == 'pickup': head['pickup'] = F(rest.strip())
         elif k == 'divide': b, at_, sty = rest.split(); head['divide'][int(b)] = (F(at_), sty)
         elif k == 'credit-page': n, txt = rest.split(None, 1); head['page_credits'].append((int(n), txt))
@@ -324,8 +331,8 @@ def direction(d, ticks, staff):
         a = {'words-i': ' font-style="italic"', 'words-b': ' font-weight="bold"',
              'words-bi': ' font-weight="bold" font-style="italic"'}.get(k, '')
         return f'<direction placement="{above}"><direction-type><words{a}>{escape(v)}</words></direction-type>{off}{st}</direction>'
-    if k == 'tempo' and ' | ' in v:
-        printed, play = v.rsplit(' | ', 1)
+    if k == 'tempo' and ' | ' in ' ' + v:
+        printed, play = (' ' + v).rsplit(' | ', 1)
         m = re.fullmatch(r'([qhew]\.?)=(\d+)', play.strip())
         if not m: raise ValueError(f'tempo playback {play!r}: write it as q=160')
         u, dots = BEAT_UNIT[m.group(1)]
@@ -410,8 +417,28 @@ KIND = [('maj13', 'major-13th'), ('maj11', 'major-11th'), ('maj9', 'major-ninth'
         ('9', 'dominant-ninth'), ('7', 'dominant'), ('6', 'major-sixth'), ('m', 'minor'), ('5', 'power')]
 
 
+def frame_xml(spec):
+    """`x35563@3`, `barre=5-1` -> <frame>: absolute frets, the diagram's four rows from its first fret"""
+    m = re.fullmatch(r'([x0-9]{6})(?:@(\d+))?(?:\s+barre=([1-6])-([1-6]))?', spec.strip())
+    if not m: raise ValueError(f'chord frame not understood: {spec!r}')
+    frets, first, b0, b1 = m.groups()
+    top = int(first or 1)
+    s = '<frame><frame-strings>6</frame-strings><frame-frets>4</frame-frets>' + (f'<first-fret>{first}</first-fret>' if first else '')
+    for i, f in enumerate(frets):
+        n = str(6 - i)
+        if f == 'x':
+            if n in (b0, b1): raise ValueError(f'chord frame {spec!r}: a barre ends on a muted string')
+            continue
+        if f != '0' and not top <= int(f) < top + 4: raise ValueError(f'chord frame {spec!r}: fret {f} is off the diagram')
+        s += f'<frame-note><string>{n}</string><fret>{f}</fret>' + \
+             ('<barre type="start"/>' if n == b0 else '<barre type="stop"/>' if n == b1 else '') + '</frame-note>'
+    return s + '</frame>'
+
+
 def chord_xml(sym, ticks, staff):
     """a chord symbol as printed: <kind text> carries the printed suffix, the kind value the nearest standard one"""
+    sym, _, fr = sym.partition(' frame=')
+    fr = frame_xml(fr) if fr else ''
     off = f'<offset>{ticks}</offset>' if ticks else ''
     if sym.replace('.', '').upper() == 'NC':
         return f'<harmony><root><root-step>C</root-step></root><kind text="{escape(sym)}">none</kind>{off}<staff>{staff}</staff></harmony>'
@@ -420,10 +447,15 @@ def chord_xml(sym, ticks, staff):
     root, ra, rest, bass, ba = m.groups()
     alt = {'#': 1, '\u266f': 1, 'b': -1, '\u266d': -1}
     kind = 'major' if not rest else next((v for k, v in KIND if rest.startswith(k)), 'other')
+    # what the kind alone would lose, as a degree that is not printed (the text has it): 7sus is no dominant, (add4) a triad
+    deg = ''
+    if rest in ('7sus', '7sus4'): kind, deg = 'suspended-fourth', '7'
+    elif (ma := re.fullmatch(r'\(?add(2|4|9|11)\)?', rest)): kind, deg = 'major', ma.group(1)
+    if deg: deg = f'<degree print-object="no"><degree-value>{deg}</degree-value><degree-alter>0</degree-alter><degree-type>add</degree-type></degree>'
     s = f'<harmony><root><root-step>{root}</root-step>' + (f'<root-alter>{alt[ra]}</root-alter>' if ra else '') + '</root>'
     s += f'<kind text="{escape(rest)}">{kind}</kind>'
     if bass: s += f'<bass><bass-step>{bass}</bass-step>' + (f'<bass-alter>{alt[ba]}</bass-alter>' if ba else '') + '</bass>'
-    return s + f'{off}<staff>{staff}</staff></harmony>'
+    return s + f'{deg}{fr}{off}<staff>{staff}</staff></harmony>'
 
 
 def build(path, out):
@@ -658,7 +690,8 @@ def build(path, out):
                     first = False
                     voice = si * 4 + vi + 1
                     stem = None if len(vs) == 1 else ('up' if vi == 0 else 'down')
-                    bm = beams([e for e in v if not e.get('grace')], F(3, 2) if (lambda n, d: d == 8 and n % 3 == 0)(*meters[max(x for x in meters if x <= m)]) else F(1))
+                    bm = beams([e for e in v if not e.get('grace')], F(3, 2) if (lambda n, d: d == 8 and n % 3 == 0)(*meters[max(x for x in meters if x <= m)]) else F(1),
+                               halves=head['beam_halves'] and meters[max(x for x in meters if x <= m)] == (4, 4))
                     j, pos = 0, F(0)
                     clefs_here = [d for d in head['dirs'] if d['bar'] == m and d['kind'] == 'clef' and vi == 0 and
                                   d['target'] in ((p['id'],) if si == 0 else ()) + (f"{p['id']}.{si + 1}",)]

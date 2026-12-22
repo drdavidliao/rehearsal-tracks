@@ -17,9 +17,18 @@ def _nflags(base):
     return FLAGS.get(base, 0)
 
 
-def beams(events, beat=F(1)):
-    """Beam markup for a full bar of consecutive events, one string per event."""
-    return beams_at(positions(events), beat)
+def beams(events, beat=F(1), halves=False):
+    """Beam markup for a full bar of consecutive events, one string per event.
+
+    `halves`: four plain eighths filling half a 4/4 bar share one beam, as pop and piano scores print them; anything
+    else (a rest, a sixteenth, a dot in the half) is still beamed by the beat."""
+    pairs = positions(events)
+    if halves:
+        for h in (F(0), F(2)):
+            four = [e for pos, e in pairs if h <= pos < h + 2]
+            if len(four) == 4 and all(e['pitches'] and e['base'] == F(1, 2) == e['dur'] for e in four):
+                for e in four: e['beam_half'] = True
+    return beams_at(pairs, beat)
 
 
 def beams_at(pairs, beat=F(1)):
@@ -32,7 +41,7 @@ def beams_at(pairs, beat=F(1)):
     marks = [''] * len(pairs)
     groups, cur = [], []
     for i, (pos, e) in enumerate(pairs):
-        which = int(pos / beat)
+        which = ('half', int(pos / 2)) if e.get('beam_half') else int(pos / beat)
         adjacent = bool(cur) and pairs[cur[-1][0]][0] + evs[cur[-1][0]]['dur'] == pos
         if e['pitches'] and e['base'] < 1:
             if cur and (cur[-1][1] != which or not adjacent or e.get('beam_break')):
