@@ -56,6 +56,11 @@ def labelled(path):
     return ET.tostring(r, encoding='unicode')
 
 
+def parts(path):
+    r = ET.parse(path).getroot(); n = {s.get('id'): s.findtext('part-name') or '' for s in r.iter('score-part')}
+    return [{'name': n[p.get('id')], 'staves': int(p.findtext('.//staves') or 1)} for p in r.findall('part')]
+
+
 def second(svg, path):
     """names like "Thirds up, rounded" get their last words on a line below (Verovio draws a name on one line)"""
     names = {(x.text or '').split(', ')[0] + ',': x.text.split(', ', 1)[1] for s in ET.parse(path).getroot().iter('score-part') for x in (s.find('part-name'), s.find('part-abbreviation')) if x is not None and len(x.text or '') > 14 and ', ' in x.text}
@@ -76,6 +81,8 @@ def drawn(path, width, scale=40, spread=12):
             if not tk.loadData(labelled(path)): raise ValueError('Verovio could not read the score')
             old = [k for k in CACHE if k[0] == path]; [CACHE.pop(k) for k in old[:-2]]                      # a page is 4 MB
             CACHE[key] = {'svg': ''.join(second(tk.renderToSVG(i + 1), path) for i in range(tk.getPageCount())), 'map': tk.renderToTimemap({'includeMeasures': True}), 'pages': tk.getPageCount()}
+            if spread == 12:                                    # what ugly.js needs, where pick.py does not already say it
+                CACHE[key]['notes'] = {'pitch': {i: tk.getMIDIValuesForElement(i)['pitch'] for e in CACHE[key]['map'] for i in e.get('on', [])}, 'parts': parts(path)}
     return CACHE[key]
 
 
@@ -245,6 +252,7 @@ class H(BaseHTTPRequestHandler):
             elif u.path == '/rec/last' and MIC.saved: self.send(open(os.path.join(MIC.folder, MIC.saved['name'] + '.flac'), 'rb').read(), 'audio/flac')
             elif u.path == '/along.js': self.send(open(os.path.join(HERE, 'along.js'), encoding='utf-8').read(), 'text/javascript; charset=utf-8')
             elif u.path == '/pick.js': self.send(open(os.path.join(HERE, 'pick.js'), encoding='utf-8').read(), 'text/javascript; charset=utf-8')
+            elif u.path == '/ugly.js': self.send(open(os.path.join(HERE, 'ugly.js'), encoding='utf-8').read(), 'text/javascript; charset=utf-8')
             elif u.path == '/picks/sound': self.send({'version': DESK.picks.st['version'] if DESK.picks else 0, 'sound': DESK.sound()})
             elif u.path == '/picks/before': p = DESK.open(self.take(q)); self.send([{k: v for k, v in x.items() if k != 'v'} for x in p.versions(q['to'], int(q['a'][0]), int(q['b'][0]))])
             elif u.path == '/picks/key':

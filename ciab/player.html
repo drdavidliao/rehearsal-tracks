@@ -69,7 +69,7 @@ async function draw(){ // the score at this width, and where every beat is on it
   for(const b of bars){const inn=[...at].filter(([q])=>q>=b.q-1e-4&&q<b.end-1e-4).sort((a,c)=>a[0]-c[0]);
     if(!inn.length||inn[0][0]>b.q+1e-4)inn.unshift([b.q,b.x0+(inn.length?Math.min(24,(inn[0][1]-b.x0)/2):12)]);
     inn.forEach(([q,x])=>cols.push({q,x,b}));cols.push({q:b.end-1e-6,x:b.x1-2,b})}
-  followed=-1;marks();tick();window.picker?.drawn(r.picks);leaf()}
+  followed=-1;marks();tick();window.picker?.drawn(r.picks);window.ugly?.drawn(r);leaf()}
 function place(q){let i=cols.findIndex(c=>c.q>q);if(i<0)i=cols.length;const a=cols[Math.max(0,i-1)],z=cols[i];if(!a)return null;
   return{b:a.b,x:z&&z.b===a.b?a.x+(z.x-a.x)*(q-a.q)/(z.q-a.q||1):a.x}}
 const pos=()=>window.singAlong?.t()??au.currentTime,going=()=>window.singAlong?.on()||!au.paused;                  // singing along: the server's app is playing, not au
@@ -133,7 +133,7 @@ async function poll(){try{const s=await(await fetch('/state')).json();$('board')
   const m=$('msg'),st=s.status;m.className=st.failed?'bad':'';
   m.textContent=st.pid?`Singing bars ${st.bars[0]}–${st.bars[1]}${st.kind==='sketch'?' on “ah”':''}… ${Math.round(Date.now()/1000-st.since)} s`:st.failed?`Bars ${st.bars[0]}–${st.bars[1]} did not get sung: ${st.failed}`:takes.length?'':'Nothing sung yet. Ask for some bars in the chat and they will show up here.'
 }catch(e){bad(Error('The player’s server is not running. Ask Claude to start it again.'))}setTimeout(poll,2000)}poll();
-</script><script src="/rec.js"></script><script src="/along.js"></script><script src="/pick.js"></script><script>// transport icons: each button's picture follows its words (Play, Pause, Stop ...)
+</script><script src="/rec.js"></script><script src="/along.js"></script><script src="/pick.js"></script><script src="/ugly.js"></script><script>// transport icons: each button's picture follows its words (Play, Pause, Stop ...)
 {const K={play:/^Play/,pause:/^Pause/,once:/^Stop repeating/,stop:/^Stop/,rec:/^(Record|Sing along$)/,again:/^Again/};
 const ic=b=>{const t=b.textContent.trim(),k=Object.keys(K).find(k=>K[k].test(t))||'';if((b.dataset.ic||'')!==k){if(k)b.dataset.ic=k;else delete b.dataset.ic}};
 const all=()=>document.querySelectorAll('button').forEach(ic);all();new MutationObserver(all).observe(document.body,{childList:true,subtree:true,characterData:true})}</script>

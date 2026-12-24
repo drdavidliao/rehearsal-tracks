@@ -28,6 +28,8 @@ file, and a page beside the chat plays them with a cursor on the score. For arra
   for that take, and can play a piano part the take did not have. A new take needs it run again.
 - `PICKING.md`: how picking notes into the arrangement staves and moving them works, and why.
 - `pick.js` (the page), `pick.py` (the engine: picks, moves, undo, MusicXML), `pick_sing.py` (sings and plays what changed). A take gets them with `show.py --pick=FILE`; picks are saved in `picks/` beside the heard folder.
+- `ugly.js`: purple squiggles under chords that are rougher because they sit low, with a popup (spectrum, sounds, what to try, the rule). `ROUGH SPOTS.md` says what counts.
+- `check_ugly.py URL [TAKE] [--plant]`: works every squiggle out again from the notes, checks where it is drawn and presses every button, in a muted Chrome of its own. Use it on a test server.
 - `chord_staff.py IN OUT [--before=PART_ID]`: adds a grand staff of held block chords, made from the chord symbols, to a study score. Named as "palette" in the picking file, its notes go to a voice one at a time, on ooh or aah.
 - `check_audible.py URL TAKE`: is every staff that is on plainly heard, in Everything, Sources and Arrangement (3 s).
 - `check_saved.py FOLDER` (FOLDER holds `picks/` and `saved/`): do the Save button's two files hold the notes on the page, and open elsewhere.
