@@ -59,6 +59,12 @@ them. A cut that lands on any ink now moves to the nearest row with none, but on
 crosses only thin out. A box round a bar number has a solid edge, so a cut through the box stays where it is. `cut_view.py`
 draws a page's cuts and `cut_moves.py` shows the cuts that moved between two `--lit-json` runs.
 
+Words go with the notes over them. The emptiest rows were sometimes above the words, which left them on the staff below: showing one
+part then lost its words on some lines (23 Dec 2026; 45 of 142 lines in one song). The copy without words (`no_words.py`) tells which ink
+is words, so a cut now stays under the first line of words below a staff and never goes through one. It lands just under that line, as
+a dynamic there is the lower staff's. Where notes of the lower staff reach up beside the words, the words stay whole and the tops of
+those notes or their slurs are cut. A scan has no such copy and is cut as before. `lit_words_check.py` counts words lost or cut.
+
 ## Ready before it's asked for
 
 From a cold start the score needs some seconds: the player draws and packs every page (about 0.13 s each, nearly all of it PNG), and the chyron

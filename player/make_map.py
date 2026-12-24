@@ -330,12 +330,26 @@ def voice_stems(stems, parts):
 STEP = {'C': 0, 'D': 2, 'E': 4, 'F': 5, 'G': 7, 'A': 9, 'B': 11}
 
 
+def swing_bars(root):
+    """the bar indexes that swing: from each <swing> with a ratio to the next with <straight/>. Before the first one is
+    straight (a rubato opening, then a shuffle). Marks take effect from their own bar's start."""
+    marks = {}
+    for part in root.findall('part'):
+        for mi, m in enumerate(part.findall('measure')):
+            for w in m.iter('swing'): marks[mi] = w.find('straight') is None
+    on, out = False, set()
+    for mi in range(max((len(p.findall('measure')) for p in root.findall('part')), default=0)):
+        on = marks.get(mi, on)
+        if on: out.add(mi)
+    return out
+
+
 def read_voice_notes(path, parts):
     """per voice, its sung notes with ties joined: start and end as (bar index, quarters into bar), pitch, word"""
     root = ET.parse(path).getroot()
     names = {sp.get('id'): sp.findtext('part-name') for sp in root.iter('score-part')}
     out = {}
-    swing = any(True for _ in root.iter('swing'))
+    swing = swing_bars(root)
     for part in root.findall('part'):
         name = names[part.get('id')]
         if name not in parts: continue
@@ -690,7 +704,7 @@ def main():
             e = np.log(fine_envelope(at(stems[STEM_OF[name]])) + 1e-3)
             fl = np.convolve(np.maximum(np.diff(e, prepend=e[0]), 0), np.ones(4), 'same')
             for n in ns:
-                if n['start'][0] >= first: ev.append((plain_secs(n['start'][0], swung(n['start'][1], swing0)) - s0, fl))
+                if n['start'][0] >= first: ev.append((plain_secs(n['start'][0], swung(n['start'][1], n['start'][0] in swing0)) - s0, fl))
         sound_end = max(np.nonzero(fine_envelope(at(f)) > 1e-3)[0][-1] for f in stems.values()) * FINE / SR
         c, a_, p_ = fit_rit(ev, offset + s0, total - s0, sound_end)
         print(f'sound ends at {sound_end:.2f} s')
@@ -764,7 +778,7 @@ def main():
         env = fine_envelope(at(stems[STEM_OF[name]]))
         for n in vnotes[name]:
             bi, q = n['start']; ei, qe = n['end']
-            n['start_t'] = offset + secs(bi, swung(q, swing)); n['end_t'] = offset + secs(ei, swung(qe, swing)) if qe < xbars[at_bar(ei)]['quarters'] else offset + secs(ei, qe)
+            n['start_t'] = offset + secs(bi, swung(q, bi in swing)); n['end_t'] = offset + secs(ei, swung(qe, ei in swing)) if qe < xbars[at_bar(ei)]['quarters'] else offset + secs(ei, qe)
         moved = snap_notes(vnotes[name], env)
         lost = 0
         for n in vnotes[name]:
@@ -783,7 +797,7 @@ def main():
                     h = dict(page=b['page'], x=round(h.cx, 2), y=round(h.y, 2))
                 # a tied note's heads each get the time they're sung from, so the app can fix one of them
                 if len(n['heads']) > 1:
-                    h['t'] = round(n['start_t'] if (hb, hq) == n['start'] else offset + secs(hb, swung(hq, swing)), 4)
+                    h['t'] = round(n['start_t'] if (hb, hq) == n['start'] else offset + secs(hb, swung(hq, hb in swing)), 4)
                 heads.append(h)
             if not heads: continue
             bi, q = n['start']; bi = at_bar(bi)

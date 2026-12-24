@@ -93,7 +93,7 @@ def match(m, xml, ratio):
             if len(n['heads']) < 2: continue
             mi, q = n['heads'][0]
             for bar in by_num.get(numbers[mi], []):
-                t = at_time(bar, q, lengths[mi], swing, ratio)
+                t = at_time(bar, q, lengths[mi], mi in swing, ratio)
                 cands = [i for i in tied.get((key, numbers[mi], n['midi']), []) if i not in out]
                 if not cands: continue
                 i = min(cands, key=lambda i: abs(m['notes'][i]['start'] - t))
@@ -102,7 +102,7 @@ def match(m, xml, ratio):
                 # MusicXML's by the bar each sits in on the page
                 times = [m['notes'][i]['start']]; prev = t
                 for hb, hq in n['heads'][1:]:
-                    ts = [at_time(b, hq, lengths[hb], swing, ratio) for b in by_num.get(numbers[hb], [])]
+                    ts = [at_time(b, hq, lengths[hb], hb in swing, ratio) for b in by_num.get(numbers[hb], [])]
                     ts = [x for x in ts if x > prev - 0.01]
                     if not ts: break
                     prev = min(ts); times.append(round(prev, 4))

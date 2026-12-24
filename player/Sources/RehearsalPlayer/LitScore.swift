@@ -266,6 +266,21 @@ final class LitSong {
             while e + dir >= 0, e + dir < rows.count, n[e + dir] <= least + 1, abs(e + dir - s) <= Int(3 * k) { e += dir }
             return Double(rows[s] + rows[e]) / 2 / k
         }
+        /// the lines of sung words between two heights, top and foot: the ink that the copy without words lacks. Verses set close
+        /// together come as one.
+        func words(_ bare: Ink, _ a: Double, _ b: Double, _ xa: Double, _ xb: Double) -> [(Double, Double)] {
+            guard bare.w == w, bare.h == h, b > a else { return [] }
+            let i = max(0, Int((xa - x0) * k)), j = min(w, Int((xb - x0) * k))
+            var runs: [(Int, Int)] = []
+            for row in max(0, Int(a * k))...min(h - 1, Int(b * k)) {
+                var n = 0
+                for x in i..<j where px[row * stride + x] < 170 && bare.px[row * bare.stride + x] >= 200 { n += 1 }
+                guard n > 2 else { continue }
+                if let r = runs.last, Double(row - r.1) <= 1.8 * k { runs[runs.count - 1].1 = row } else { runs.append((row, row)) }
+            }
+            // lower than letters are high: an extender or a hyphen on its own
+            return runs.filter { Double($0.1 - $0.0) > 3 * k }.map { (Double($0.0) / k, Double($0.1 + 1) / k) }
+        }
         private func loose(_ a: Double, _ b: Double, _ xa: Double, _ xb: Double, aim: Double) -> Double {
             guard b - a > 2 else { return (a + b) / 2 }
             let rows = Array(Int(a * k)...Int(b * k)), ink = rows.map { dark($0, xa, xb) }
@@ -290,6 +305,7 @@ final class LitSong {
         var out: [Out] = []
         for (pg, systems) in Dictionary(grouping: m.systems, by: \.page).sorted(by: { $0.key < $1.key }) {
             guard let p = doc.page(at: pg), let ink = Ink(p) else { continue }
+            let bare = docs["w"]?.page(at: pg).flatMap { Ink($0) }
             let order = systems.sorted { $0.top < $1.top }
             let height = Double(p.bounds(for: .mediaBox).height)
             var found: [(Sys, Double, Double, [(Double, Double)])] = []
@@ -339,7 +355,17 @@ final class LitSong {
                     let a = max(use[j - 1].1 + 3, reach[j - 1].1), b = min(use[j].0 - 3, reach[j].0)
                     // past the words' tails if need be, up to the staff lines when no note stands above them
                     let lo = max(use[j - 1].1 + 0.5, reach[j - 1].1), hi = min(use[j].0 - 0.5, reach[j].0)
-                    cuts.append(ink.gap(min(a, b), max(a, b), xa, xb, aim: 0.62, room: (min(lo, min(a, b)), max(hi, max(a, b)))))
+                    let cut = ink.gap(min(a, b), max(a, b), xa, xb, aim: 0.62, room: (min(lo, min(a, b)), max(hi, max(a, b))))
+                    // The first line of words between two staves is the upper one's, sung to the notes over it: not above that, nor
+                    // through any line. Just under it, as a dynamic there is the lower staff's; so too where the cut would slice a mark
+                    // and that row is cleaner. With no room between words and the notes below, the words stay whole.
+                    let lines: [(Double, Double)] = bare.map { ink.words($0, use[j - 1].1 + 0.5, use[j].0 - 0.5, xa, xb) } ?? []
+                    var under: Double? = nil, near = lines.first.map { $0.1 }
+                    for (q, l) in lines.enumerated() where cut < l.1 + 0.4 && (q == 0 || cut > l.0) { under = l.1 }
+                    for l in lines where l.1 <= cut { near = l.1 }
+                    func inked(_ y: Double) -> Int { ink.count(Int(y * ink.k), xa, xb) }
+                    if under == nil, let n = near, inked(n + 0.4) < inked(cut) { under = n }
+                    cuts.append(under.map { max(a, $0 + 0.4) } ?? cut)
                 }
                 cuts.append(max(end, reach[use.count - 1].1))
                 out.append(Out(page: pg, sys: s.sys, x0: xa, x1: xb, staves: use, cuts: cuts, singers: singers))

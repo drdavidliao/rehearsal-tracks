@@ -717,7 +717,7 @@ async function prepare(j, id) {
     s.bars.sort((a, b) => a.xa - b.xa);
   }
   // what was measured is kept, so a song opens at once the next time
-  const store = 'lit11 ' + [j.pages.length, j.systems.length, j.bars.length, j.lights.length, ...j.bars.slice(0, 400).map(b => Math.round(b.xb + b.xa * 3))].reduce((h, v) => (h * 31 + v) >>> 0, 7);
+  const store = 'lit11 ' + [j.pages.length, j.systems.length, j.bars.length, j.lights.length, ...j.bars.slice(0, 400).map(b => Math.round(b.xb + b.xa * 3)), ...j.systems.flatMap(s => s.cuts.map(c => Math.round(c * 10)))].reduce((h, v) => (h * 31 + v) >>> 0, 7);
   let kept = null; try { kept = JSON.parse(localStorage.getItem(store)); } catch (e) {}
   if (kept) j.systems.forEach((s, i) => { const o = kept[i]; s.x0 = o.x0; s.clef = o.clef; s.number = o.number; s.folio = o.folio; s.blank = o.blank; s.lead = o.lead; s.bars.forEach((b, n) => { [b.reach, b.part, b.over, b.tied] = o.bars[n]; }); });
   const lefts = async () => { for (const pg of new Set(j.systems.map(s => s.p))) {
