@@ -103,6 +103,11 @@ printed as two words (`Ev'` `ry`) sang its second half as "rye". Respell each pi
 word that says itself (`full` / `lee`; one word `Ev`-`ree`), only in the Cantai file,
 and listen before the full export.
 
+**Contractions and "no chord".** Cantai sang "I'd" as "id" from a file with curly apostrophes. Write straight apostrophes
+in the Cantai file and spell that word `eyed` there (whether the apostrophe was the cause is untested; listen for the other
+contractions too). Write a printed N/C as plain text (`<words>`) in every MusicXML: as a `<harmony>` it needs a
+dummy root, and Sibelius shows it as "CN".
+
 ### Retired: breaking tied melismas (`--break-melismas`)
 
 Kept as a record, in case a renderer holds a tied melisma again. Until 2026-12-17 this was the default.
