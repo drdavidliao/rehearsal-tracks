@@ -27,6 +27,7 @@ file, and a page beside the chat plays them with a cursor on the score. For arra
 - `show.py HEARD_FOLDER/TAKE SCORE [--piano="..."] [--as="stem=Name,..."]`: the player draws SCORE (a study score with more staves, same bars)
   for that take, and can play a piano part the take did not have. A new take needs it run again.
 - `PICKING.md`: how picking notes into the arrangement staves and moving them works, and why.
+- `ACCOMPANIMENT.md`: a piano part made by picking from staves transcribed from the recording: who decides what, how the staves are made and checked, what not to pick from.
 - `pick.js` (the page), `pick.py` (the engine: picks, moves, undo, MusicXML), `pick_sing.py` (sings and plays what changed). A take gets them with `show.py --pick=FILE`; picks are saved in `picks/` beside the heard folder.
 - `ugly.js`: purple squiggles under chords that are rougher because they sit low, with a popup (spectrum, sounds, what to try, the rule). `ROUGH SPOTS.md` says what counts.
 - `check_ugly.py URL [TAKE] [--plant]`: works every squiggle out again from the notes, checks where it is drawn and presses every button, in a muted Chrome of its own. Use it on a test server.

@@ -24,6 +24,8 @@ needs both rows' files. Filenames below without a folder are in `steps/`.
 | Dance practice videos from step tables | `10-dance.md`, then `dance/README.md` |
 | Phone footage of a rehearsal | `10-rehearsal-footage.md`, `09-recorded-tracks.md` (9.6, the two clocks), `roomsync/README.md` |
 | Lesson plans, instructor scripts, review lists, memorization cards | `11-lessons.md` |
+| Arranging: hearing drafts, picking notes from staves | `ciab/README.md`, `ciab/PICKING.md` |
+| A piano part for an arrangement, or transcribing a recording's band to arrange from | `ciab/ACCOMPANIMENT.md`, `ciab/PICKING.md`, 9.0 in `09-stems-and-mix.md`, 9.5 in `09-recorded-tracks.md` |
 | Narrated memorization lessons | `11-lessons.md` (10.5), `10-score-video.md` (10.1, the lyric sheet) |
 | The rehearsal player app | `player/README.md`; for a scanned score also `player/SCAN_MAPS.md`; before timing a map, "Timings are saved" in `10-video-timing.md` |
 | Anything new that draws music, words or chords | every file in the checklist at the end of this file |
