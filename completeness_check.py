@@ -22,6 +22,8 @@ completeness.json (paths relative to it):
       "pages": [1, 11],                            # optional: the pages that are the score, when the PDF has more
       "one_line": ["Drum"],                        # optional: staves of one line (left out of the staff finder's count)
       "footer_below": 690,                         # optional: text below this y (pt) is an order stamp: not compared
+      "lyric_fonts": [["Times-Roman", 10.0], ["Times-Italic", 10.0]],   # optional: the fonts the words are set in,
+                                                   # where there is more than one (otherwise found from the page)
       "marks": "marks.tsv",                        # a scan: every mark printed, typed from the page (see below)
       "marks_typed": true,                         # a vector PDF whose notation is outlines, not glyphs: marks.tsv too
       "staff_threshold": {"8": 170},               # a pale scan: the staff finder's darkness threshold (default 150)
@@ -117,6 +119,7 @@ def xml_facts(root):
         parts[sp.get('id')] = [(sp.findtext('part-name') or '').strip(), 1]
         if sp.findtext('part-abbreviation'): xml_facts.shorts.append(sp.findtext('part-abbreviation').strip())
     marks = collections.defaultdict(list)
+    xml_facts.mark_notes = []   # (bar, part, staff, kind, onset, voice, pitch) of every mark on a note
     onsets = collections.defaultdict(list)  # bar -> [(part, staff, kind, onset in divisions)] for marks on notes
     dyn_at = []                               # (part, staff, bar, onset in divisions, value) of every dynamic
     starts = collections.defaultdict(set)     # (part, staff, bar) -> onsets (divisions) where a note starts
@@ -217,6 +220,9 @@ def xml_facts(root):
                             # part of the moment, so parts sharing one upright fermata still count once
                             marks[num].append((pid, staff, 'fermata', ''))
                             onsets[num].append((pid, staff, 'fermata', (on, f.get('type') or 'upright')))
+                            p_ = el.find('pitch')
+                            xml_facts.mark_notes.append((num, pid, staff, 'fermata', on, (el.findtext('voice') or '1', f.get('type') or 'upright'),
+                                                         (p_.findtext('step'), p_.findtext('alter'), p_.findtext('octave')) if p_ is not None else None))
                         for a in n.iter('articulations'):
                             for k in a:
                                 kind = {'strong-accent': 'marcato', 'breath-mark': 'breath'}.get(k.tag, k.tag)
@@ -226,6 +232,9 @@ def xml_facts(root):
                                     # while parts sharing a staff in unison still count once (2026-12-16)
                                     marks[num].append((pid, staff, kind, ''))
                                     onsets[num].append((pid, staff, kind, (on, el.findtext('voice') or '1')))
+                                    p_ = el.find('pitch')
+                                    xml_facts.mark_notes.append((num, pid, staff, kind, on, el.findtext('voice') or '1',
+                                                                 (p_.findtext('step'), p_.findtext('alter'), p_.findtext('octave')) if p_ is not None else None))
                         for d in n.iter('dynamics'):
                             for k in d: marks[num].append((pid, staff, 'dyn', k.tag))
                     for ly in el.findall('lyric'):
@@ -381,10 +390,12 @@ def page_words_scan(pngs, boxes=None, every=None):
     return out
 
 
-def band_lines_vector(pdf, syllables=frozenset(), pages=None, tokens=None):
+def band_lines_vector(pdf, syllables=frozenset(), pages=None, tokens=None, fonts_given=None):
     """[(page, y, letters)]: the lyric lines on each page. Lyrics are set in the text font and size used most on the
     page under staves; letters are gathered by line (tops within 3 pt) and read left to right. A glyph the text layer
-    can't name (a ligature) is '?'."""
+    can't name (a ligature) is '?'. `fonts_given` (completeness.json "lyric_fonts": [[font, size], ...]) names the
+    lyric fonts outright, for a score whose words are in more than one (a second line of glosses in italic) or whose
+    page 1 has more words in another size (a pronunciation guide in 7.2 pt was taken for page 1's lyrics)."""
     import pdfplumber
     out = []
     with pdfplumber.open(pdf) as d:
@@ -420,8 +431,11 @@ def band_lines_vector(pdf, syllables=frozenset(), pages=None, tokens=None):
             return best if n_ >= 12 or not c_[lf] else lf
         lf_page = {pi: page_font(c_) for pi, c_ in by_page.items()}
         rows = collections.defaultdict(list)
+        given = {(f_, round(z_, 1)) for f_, z_ in fonts_given} if fonts_given else None
         for pi, c in allc:
-            if (fn(c), round(c['size'], 1)) != lf_page.get(pi, lf): continue
+            if given is not None:
+                if (fn(c), round(c['size'], 1)) not in given: continue
+            elif (fn(c), round(c['size'], 1)) != lf_page.get(pi, lf): continue
             rows[pi].append(c)
         for pi, cs in rows.items():
             cs.sort(key=lambda c: c['top'])
@@ -625,12 +639,18 @@ def glyphs_vector(pdf, unknown=None):
             segs = list({(round(l['x0'], 1), round(l['x1'], 1), round(l['top'], 1), round(l['bottom'], 1)): l for l in segs}.values())
             # by the lines' own two ends: the corners of their boxes also meet at the open end (two lines of a
             # Sibelius hairpin: one box's top-right is the other's bottom-right), which counted every hairpin twice
-            ends = collections.Counter()
-            for l in segs:
+            # ends meet within 1 pt, not by rounding: a hairpin closing at y 194.5 and 194.6 rounded apart (2026-12-24)
+            ends = []
+            for li, l in enumerate(segs):
                 pts = l.get('pts') or [(l['x0'], l['top']), (l['x1'], l['bottom'])]
-                for e in {(round(x), round(y)) for x, y in (pts[0], pts[-1])}:
-                    ends[e] += 1
-            out += [(pi, e[1], 'wedge') for e, v in ends.items() if v >= 2]
+                for x, y in (pts[0], pts[-1]): ends.append((li, x, y))
+            met = []
+            for i, (la, xa, ya) in enumerate(ends):
+                for lb, xb, yb in ends[i + 1:]:
+                    if la != lb and abs(xa - xb) <= 1 and abs(ya - yb) <= 1 and \
+                            not any(abs(xa - mx) <= 1 and abs(ya - my) <= 1 for mx, my in met):
+                        met.append((xa, ya))
+            out += [(pi, y, 'wedge') for x, y in met]
     return out if known else None
 
 
@@ -852,7 +872,7 @@ def main():
         draws[pi].append((x, y, 'red', w))
     # -- lyrics, staff by staff: each line of words printed under a staff, letter for letter, against a verse its
     # part(s) sing in those bars. Two parts on one staff print their words once: either part's verse may match.
-    lyric_lines = band_lines_vector(pdf, lbag, scored) if vector else None
+    lyric_lines = band_lines_vector(pdf, lbag, scored, fonts_given=cfg.get('lyric_fonts')) if vector else None
     dir_words = {norm(v) for m in xmarks.values() for (_, _, k, v) in m if k == 'words' and norm(v)}
     def pids_of(n):
         out = set()
@@ -886,7 +906,7 @@ def main():
         # syllable belongs to the bar its middle falls in.
         toks = []   # (page, x0, x1, y, text normalised, text as printed)
         if vector:
-            band_lines_vector(pdf, lbag, scored, toks)
+            band_lines_vector(pdf, lbag, scored, toks, fonts_given=cfg.get('lyric_fonts'))
         else:
             # every word tesseract reads may be a syllable; only a confident reading is reported when it matches none
             toks = []
@@ -932,8 +952,11 @@ def main():
                 for b in bars:
                     for on, t, raw, ab in sung[(pid, b)]:
                         if ab != above: continue
-                        it = g.setdefault((b, on, t), dict(bar=b, on=on, t=t, raw=raw, pids=set(), got=0))
+                        it = g.setdefault((b, on, t), dict(bar=b, on=on, t=t, raw=raw, pids=set(), got=0, per=collections.Counter()))
                         it['pids'].add(pid)
+                        # one part singing the syllable on two lyric lines at one moment (a line of glosses under the
+                        # words, "lo-" over "lo-"): printed twice, so it may be matched twice (2026-12-24)
+                        it['per'][pid] += 1
             return list(g.values())
 
         def place(x, it):
@@ -949,7 +972,7 @@ def main():
             pairs, free = [], list(range(len(tk)))
             def take(ti, it): pairs.append((tk[ti], it)); it['got'] += 1; free.remove(ti)
             for ti in sorted(free, key=lambda i_: tk[i_]['x0']):
-                c = [it for it in its if it['got'] < len(it['pids']) and same(tk[ti]['t'], it['t'])]
+                c = [it for it in its if it['got'] < sum(it['per'].values()) and same(tk[ti]['t'], it['t'])]
                 # in order, as printed; by place across the bar only where fewer of a syllable are printed than sung
                 few = sum(1 for x in tk if x['t'] == tk[ti]['t']) < sum(1 for it in its if it['t'] == tk[ti]['t'])
                 if c: take(ti, min(c, key=lambda it: (it['got'] > 0, place(tk[ti], it) if few else 0, it['bar'], it['on'])))
@@ -1177,11 +1200,36 @@ def main():
             # the system whose top is the last one above it (less 40 pt, for marks over the top staff)
             # a mark belongs to the system whose staves it lies within, or failing that the nearest one: marks hang
             # below a system's bottom staff as far as they stand above its top one
+            # a mark on a note, on parts that share one printed staff (Tenor 1 and 2 on one staff, in unison or a chord
+            # split between them), prints once per moment and voice: counted as the scan path counts it (2026-12-24;
+            # a staccato carried by both tenors counted twice, and the gap rule then sent marks to the wrong system)
+            shared = collections.defaultdict(list)
+            for n_, refs in names.items():
+                for r in refs:
+                    try: pid_, st_ = resolve(parts, r)
+                    except KeyError: continue
+                    for k_ in ([st_] if st_ else range(1, parts[pid_][1] + 1)): shared[(pid_, k_)].append(n_)
+
+            def printed_on(pid_, st_, b_):
+                ns = shared.get((pid_, st_ or 1), [])
+                here = [s3 for s3 in systems if s3['bars'][0] <= b_ <= s3['bars'][1]]
+                if here: ns = [n_ for n_ in ns if n_ in here[0]['staves']] or ns
+                return ns[0] if ns else (pid_, st_)
+            note_kinds = {'fermata', 'accent', 'staccato', 'tenuto', 'marcato'}
             xms = {}
             for (pi, si), (t, _) in sorted(sys_y.items()):
                 s_ = [s for s in systems if s['page'] == pi][si]
-                xm = collections.Counter(k for b in range(s_['bars'][0], s_['bars'][1] + 1) for (_, _, k, _) in xmarks.get(b, []))
-                xm['wedge'] = sum(xml_facts.wedge_closed[b] for b in range(s_['bars'][0], s_['bars'][1] + 1))
+                bars_ = range(s_['bars'][0], s_['bars'][1] + 1)
+                xm = collections.Counter(k for b in bars_ for (_, _, k, _) in xmarks.get(b, []) if k not in note_kinds)
+                # once per printed staff, moment, voice and pitch: two parts in unison on one staff print one mark,
+                # two parts on one staff with different notes each print their own (Soprano and Alto, 2026-12-24)
+                # (within one part every mark counts: a note written twice on one staff prints its mark twice)
+                per = collections.Counter((b, printed_on(pid_, st_, b), k, on, v, p_, pid_) for (b, pid_, st_, k, on, v, p_)
+                                          in xml_facts.mark_notes if b in bars_ and k in note_kinds)
+                mom = collections.Counter()
+                for t_, n_ in per.items(): mom[t_[:-1]] = max(mom[t_[:-1]], n_)
+                for t_, n_ in mom.items(): xm[t_[2]] += n_
+                xm['wedge'] = sum(xml_facts.wedge_closed[b] for b in bars_)
                 xms[(pi, si)] = xm
             pg, between = collections.Counter(), []
             for pi, y, kind in g:
@@ -1195,12 +1243,35 @@ def main():
             # a mark in the gap between two systems (a hairpin under one system's piano and over the next one's
             # voices, an accent under a low note) belongs to one of them: it goes to the one the file has a mark of that
             # kind left unmatched in (2026-11-14), else to the nearer
-            for pi, (a, b), kind, y in between:
-                da = xms[(pi, a)][kind] - pg[(pi, a, kind)]; db = xms[(pi, b)][kind] - pg[(pi, b, kind)]
-                if da == db:   # neither is short of one: the nearer, as a mark stands nearer the staff it marks
-                    near = b if abs(y - sys_y[(pi, b)][0]) < abs(y - sys_y[(pi, a)][1]) else a
-                else: near = b if db > da else a
-                pg[(pi, near, kind)] += 1
+            # each page and kind as a whole: the marks in each gap are split between its two systems so that as many
+            # systems as possible have the file's count, and among such splits the fewest marks go to the farther
+            # system. Taking them one at a time (to the shorter system, or the nearer) sent the accent and tenuto under
+            # one system's low left-hand notes to the next system, whose own gap marks were not counted yet
+            # (2026-12-24, a Sibelius TB + piano score with ledger-line bass octaves)
+            from functools import lru_cache
+            for pi_k in sorted({(pi, kind) for pi, _, kind, _ in between}):
+                pi, kind = pi_k
+                sis = sorted([si for (p2, si) in sys_y if p2 == pi], key=lambda si: sys_y[(pi, si)][0])
+                gm = {i: sorted([y for p_, (a_, b_), k_, y in between if p_ == pi and k_ == kind and a_ == sis[i]],
+                                key=lambda y: abs(y - sys_y[(pi, sis[i])][1]))
+                      for i in range(len(sis) - 1)}
+
+                @lru_cache(None)
+                def best(i, carry):
+                    c_ = pg[(pi, sis[i], kind)] + carry
+                    if i == len(sis) - 1: return (abs(c_ - xms[(pi, sis[i])][kind]), 0), ()
+                    ys = gm[i]; out_ = None
+                    for k in range(len(ys) + 1):
+                        far = sum(1 for y in ys[:k] if abs(y - sys_y[(pi, sis[i + 1])][0]) < abs(y - sys_y[(pi, sis[i])][1])) + \
+                              sum(1 for y in ys[k:] if abs(y - sys_y[(pi, sis[i + 1])][0]) >= abs(y - sys_y[(pi, sis[i])][1]))
+                        (m_, f_), rest_ = best(i + 1, len(ys) - k)
+                        cand = ((m_ + abs(c_ + k - xms[(pi, sis[i])][kind]), f_ + far), (k,) + rest_)
+                        if out_ is None or cand[0] < out_[0]: out_ = cand
+                    return out_
+                _, ks = best(0, 0)
+                for i, k in enumerate(ks):
+                    pg[(pi, sis[i], kind)] += k
+                    pg[(pi, sis[i + 1], kind)] += len(gm[i]) - k
             for (pi, si), (t, _) in sorted(sys_y.items()):
                 s_ = [s for s in systems if s['page'] == pi][si]
                 xm = xms[(pi, si)]

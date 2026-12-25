@@ -17,7 +17,8 @@ def load(path):
     return ET.parse(path).getroot()
 
 # A syllable may open with an apostrophe or a quote mark: pris-'ner, 'tis, "Hark.
-OK_CHARS=re.compile(r"^\(?[\"'’‘“]?[A-Za-z][A-Za-z'’‘\-\.,!?;:\"”…]*\)?[.,!?;:]?(?: ?[—–])?$")   # curly quotes and an ellipsis are punctuation too; a verse printed in parentheses; a dash printed after the word ("word —")
+L_ = "A-Za-zÀ-ÖØ-öø-ÿĀ-ž"   # Latin letters with diacritics (a respelling guide's ü, ā, ō, é, 2026-12-24); mojibake ("Ã¼") still fails on its symbol
+OK_CHARS=re.compile(r"^\(?[\"'’‘“]?[" + L_ + r"][" + L_ + r"'’‘\-\.,!?;:\"”…]*\)?[.,!?;:]?(?: ?[—–])?$")   # curly quotes and an ellipsis are punctuation too; a verse printed in parentheses; a dash printed after the word ("word —")
 
 def syllable_onsets(part):
     """Where each syllable of one part starts (quarters from the start), and whether any staff of

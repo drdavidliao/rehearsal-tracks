@@ -516,11 +516,18 @@ def systems_of(page, st):
 def is_ledger(l, st, p):
     """a short line on a staff's ledger grid with a notehead over it"""
     if not st or l['x1'] - l['x0'] > 20: return False
-    s = min(st, key=lambda s: abs((s['lines'][0] + s['lines'][4]) / 2 - l['top']))
+    # the staff on whose ledger grid the line sits: the nearest, or failing that the next nearest (a bass octave's
+    # ledger lines under a piano's left hand, nearer the next system's top staff, 2026-12-24)
+    def grid_k(s):
+        sp_ = (s['lines'][4] - s['lines'][0]) / 4
+        edge_ = s['lines'][0] if l['top'] < s['lines'][0] else s['lines'][4]
+        k_ = abs(l['top'] - edge_) / sp_
+        return k_ if abs(k_ - round(k_)) <= 0.15 and 1 <= round(k_) <= 6 else None
+    order = sorted(st, key=lambda s: abs((s['lines'][0] + s['lines'][4]) / 2 - l['top']))[:2]
+    s = next((o for o in order if grid_k(o) is not None), None)
+    if s is None: return False
     sp = (s['lines'][4] - s['lines'][0]) / 4
     edge = s['lines'][0] if l['top'] < s['lines'][0] else s['lines'][4]
-    k = abs(l['top'] - edge) / sp
-    if abs(k - round(k)) > 0.15 or round(k) < 1 or round(k) > 6: return False
     mid = lambda t: (t['lines'][0] + t['lines'][4]) / 2
     for c in p.chars:
         if any(f in c['fontname'] for f in MUSIC_FONTS) and (ord(c['text'][0]) in HEADS or c['text'] == 'w'
@@ -533,7 +540,11 @@ def is_ledger(l, st, p):
             # offset): a note on the staff needs no line 4 SP out (an extender midway between two staves read as
             # the lower staff's ledger line over a note on its top line, and check 10 lost it)
             beyond = y <= l['top'] + 1.5 * sp if l['top'] < edge else y >= l['top'] - 1.5 * sp
-            if min(st, key=lambda t: abs(mid(t) - y)) is s and beyond:
+            # the head on this staff's grid counts as this staff's (the nearest staff by middle can be the next
+            # system's, for a low bass octave)
+            own = min(st, key=lambda t: abs(mid(t) - y)) is s or \
+                abs(((y - s['lines'][0]) / (sp / 2)) - round((y - s['lines'][0]) / (sp / 2))) < 0.15
+            if own and beyond:
                 return True
     return False
 
@@ -621,6 +632,8 @@ class Engraving:
                 sy = page['systems'][si]
                 if top < sy[0]['lines'][0] - 12 * page['sp'] or top > sy[-1]['lines'][4] + 12 * page['sp']: continue
                 syl = syllables(chars)
+                # a row of hyphens alone (the Roman hyphens of a second lyric line set in italic) has no syllable
+                if not syl: continue
                 for x in syl: x['top'] = top
                 out.append((pi, si, lane, top, syl))
         # one lane can be set at two heights in one system (a phrase nudged down to clear
@@ -851,6 +864,13 @@ HEADS = {0xF0CF, 0xF0FA, 0xF077, 0x153, 0x2D9, 0xE0A2, 0xE0A3, 0xE0A4,
          0xF4BC, 0xF4BD, 0xF4BE, 0xE0A9}   # Dorico's Bravura writes its noteheads at the optional code points F4BC-F4BE
 
 
+
+def whole_head(t, font):
+    """the whole-note head of the Sibelius fonts, 'w': HelsinkiStd, OpusStd, and plain Opus (a Sibelius PDF whose
+    Opus text layer gives 'w' at 0x77, 2026-12-24: its last bar of whole notes was dropped as a courtesy key)"""
+    base = font.split('+')[-1]
+    return t == 'w' and ('Helsinki' in base or 'OpusStd' in base or base == 'Opus')
+
 def head_staff(page, c, st):
     """the staff a notehead belongs to: the nearest one, unless the head sits outside it on a stem whose far end
     is inside another staff (the low notes of a piano RH chord hanging on ledger lines nearer the LH staff)"""
@@ -865,6 +885,15 @@ def head_staff(page, c, st):
         s2 = next((o for o in st if o['lines'][0] - 0.1 <= far <= o['lines'][4] + 0.1), None)
         if s2 is None or s2 is s: continue
         if min(s['lines'][0], s2['lines'][0]) < c['y'] < max(s['lines'][4], s2['lines'][4]): return s2
+    # no stem found to settle it: a head on ledger lines between two systems (a piano's bass octave two ledger lines
+    # under the left hand, nearer the next system's top staff) belongs to the staff whose grid it sits on, where the
+    # nearest staff's grid misses it by a third of a half-space or more and another staff within 10 spaces takes it
+    # exactly (2026-12-24, a Sibelius TB + piano score: 12 heads read as off the grid)
+    frac = lambda o: abs(((c['y'] - o['lines'][0]) / ((o['lines'][4] - o['lines'][0]) / 8)) % 1 - 0.5)   # 0.5 = on grid
+    if frac(s) < 0.25:
+        near = [o for o in st if o is not s and min(abs(c['y'] - o['lines'][0]), abs(c['y'] - o['lines'][4])) < 10 * sp
+                and frac(o) > 0.4]
+        if near: return min(near, key=lambda o: abs(mid(o) - c['y']))
     return s
 
 
@@ -877,7 +906,7 @@ def check_grid(E):
         for c in page['chars']:
             if not any(f in c['font'] for f in MUSIC_FONTS): continue
             code = ord(c['t'][0])
-            if code not in HEADS and not (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font'])) and c.get('sym') not in music_fonts.HEADS: continue
+            if code not in HEADS and not whole_head(c['t'], c['font']) and c.get('sym') not in music_fonts.HEADS: continue
             s = head_staff(page, c, st)
             # each staff's own space: a score can set the piano smaller than the voices
             d = (c['y'] - s['lines'][0]) / ((s['lines'][4] - s['lines'][0]) / 8)
@@ -914,7 +943,7 @@ def pdf_bars(E):
             glyphs = sorted(c['x0'] for c in page['chars'] if any(f in c['font'] for f in MUSIC_FONTS)
                             and top - 6 * sp < c['y'] < bot + 6 * sp
                             and (ord(c['t'][0]) in HEADS | {0xF0E4, 0xF0CE, 0xF0EE, 0xF0C5, 0x2030, 0x152, 0xD3, 0xE4E3, 0xE4E4, 0xE4E5, 0xE4E6, 0xE4E7}
-                                 or (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font']))
+                                 or whole_head(c['t'], c['font'])
                                  or c.get('sym') in COLUMN_SYMS))
             # whole-bar rests (music_fonts fonts only): a bar of nothing else is a bar, with no attack column
             whole = [c['x0'] for c in page['chars'] if c.get('sym') == 'restWhole' and top - 6 * sp < c['y'] < bot + 6 * sp]
@@ -1031,7 +1060,7 @@ def check_pitches(root, E):
         for c in page['chars']:
             if not any(f in c['font'] for f in MUSIC_FONTS) or not (a + 1 < c['x0'] < b - 1): continue
             code = ord(c['t'][0])
-            if code not in HEADS and not (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font'])) and c.get('sym') not in music_fonts.HEADS: continue
+            if code not in HEADS and not whole_head(c['t'], c['font']) and c.get('sym') not in music_fonts.HEADS: continue
             s = head_staff(page, c, allst)
             if not any(s is x for x in sy): continue
             k = next(i for i, x in enumerate(sy) if x is s)
@@ -1158,7 +1187,7 @@ def check_accidentals(root, E):
         for c in page['chars']:
             if not (a + 1 < c['x0'] < b - 1) or not any(f in c['font'] for f in MUSIC_FONTS): continue
             code = ord(c['t'][0]) if c['t'] else 0
-            if code in HEADS or (c['t'] == 'w' and ('Helsinki' in c['font'] or 'OpusStd' in c['font'])) or c.get('sym') in music_fonts.HEADS:
+            if code in HEADS or whole_head(c['t'], c['font']) or c.get('sym') in music_fonts.HEADS:
                 s = head_staff(page, c, allst)
                 if any(s is x for x in sy): heads.append((c, s))
             else:
