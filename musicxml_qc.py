@@ -18,6 +18,7 @@ def load(path):
 
 # A syllable may open with an apostrophe or a quote mark: pris-'ner, 'tis, "Hark.
 L_ = "A-Za-zÀ-ÖØ-öø-ÿĀ-ž"   # Latin letters with diacritics (a respelling guide's ü, ā, ō, é, 2026-12-24); mojibake ("Ã¼") still fails on its symbol
+L_ += "ɐ-ʯʰ-˿θβχ\u0300-\u036f"   # IPA lyric lines: IPA Extensions, stress/length marks, θ β χ, combining marks (syllabic l̩)
 OK_CHARS=re.compile(r"^\(?[\"'’‘“]?[" + L_ + r"][" + L_ + r"'’‘\-\.,!?;:\"”…]*\)?[.,!?;:]?(?: ?[—–])?$")   # curly quotes and an ellipsis are punctuation too; a verse printed in parentheses; a dash printed after the word ("word —")
 
 def syllable_onsets(part):
